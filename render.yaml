@@ -1,0 +1,59 @@
+# Render Blueprint para deploy dos servicos Backend (Java) e Analytics/ETL (Python)
+# No painel do Render: New -> Blueprint -> selecione este repositorio e preencha as variaveis com sync: false
+
+services:
+  - type: web
+    name: datawise-analytics-python
+    runtime: docker
+    plan: free
+    dockerfilePath: ./analytics-python/Dockerfile
+    dockerContext: .
+    healthCheckPath: /saude
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_NAME
+        value: data-wize
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSLMODE
+        value: require
+      - key: ETL_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: datawise-backend-java
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend-java/Dockerfile
+    dockerContext: ./backend-java
+    healthCheckPath: /api/saude
+    envVars:
+      - key: DB_URL
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: JWT_EXPIRATION_MINUTES
+        value: "60"
+      - key: EXPOR_CODIGO_RECUPERACAO
+        value: "false"
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ADMIN_EMAIL
+        value: admin@cti.local
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ETL_URL
+        sync: false
+      - key: ETL_KEY
+        sync: false
