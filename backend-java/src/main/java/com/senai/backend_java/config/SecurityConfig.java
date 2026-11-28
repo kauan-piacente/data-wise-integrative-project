@@ -20,12 +20,15 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+/**
+ * Configura autenticação stateless via JWT, política de CORS e autorização por rota.
+ */
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder(); // Hash de senhas; nunca criptografia reversível.
+        return new BCryptPasswordEncoder();
     }
 
     @Bean
@@ -39,8 +42,11 @@ public class SecurityConfig {
         ));
         if (props.cors() != null && props.cors().origins() != null) {
             for (String o : props.cors().origins()) {
-                if (o != null && !o.isBlank() && !origins.contains(o.trim())) {
-                    origins.add(o.trim());
+                if (o == null || o.isBlank()) continue;
+                // Remove barras extras no final da URL para evitar rejeição de CORS em produção
+                String limpa = o.trim().replaceAll("/+$", "");
+                if (!limpa.isEmpty() && !origins.contains(limpa)) {
+                    origins.add(limpa);
                 }
             }
         }
@@ -57,7 +63,7 @@ public class SecurityConfig {
     public SecurityFilterChain filtro(HttpSecurity http, JwtAuthenticationFilter jwtFilter) throws Exception {
         return http
             .cors(Customizer.withDefaults())
-            .csrf(csrf -> csrf.disable()) // API stateless com Bearer no header.
+            .csrf(csrf -> csrf.disable())
             .formLogin(login -> login.disable())
             .httpBasic(basic -> basic.disable())
             .sessionManagement(sessao -> sessao.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -67,7 +73,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/cadastro", "/api/auth/login", "/api/auth/esqueci-senha", "/api/auth/redefinir-senha").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/publico", "/api/public").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/saude", "/api/publico", "/api/public").permitAll()
                 .requestMatchers("/error").permitAll()
                 .requestMatchers(HttpMethod.DELETE, "/api/clientes/**").hasRole("ADMIN")
                 .anyRequest().authenticated())

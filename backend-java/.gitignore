@@ -31,6 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
-# Credenciais de acesso ao banco Azure
 
-application.properties
+# Segredos locais (nunca enviar para o Git)
+.env
+*.env
+!.env.example

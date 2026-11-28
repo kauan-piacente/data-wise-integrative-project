@@ -69,6 +69,9 @@ public class AuthController {
     return service.atualizarPerfil(principal.getName(), dados);
   }
 
+  @GetMapping("/saude")
+  public Map<String, String> saude() { return Map.of("status", "ok"); }
+
   @GetMapping("/public")
   public Map<String, String> publico() { return Map.of("mensagem", "Rota pública"); }
 

@@ -1,36 +1,38 @@
-# Nome da aplicacao
+# Exemplo de configuracao local do Spring Boot (as variaveis reais ficam em backend-java/.env ou no painel do Render)
 spring.application.name=backend-java
+spring.config.import=optional:file:.env[.properties]
 
-# Conexao com PostgreSQL (Azure ou Local)
-# No Azure: jdbc:postgresql://<servidor>.postgres.database.azure.com:5432/<database>?sslmode=require
-spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/postgres}
+server.port=${PORT:8080}
+spring.web.error.include-message=always
+
+# Conexao com PostgreSQL (Azure ou local)
+spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/data-wize?sslmode=prefer}
 spring.datasource.username=${DB_USER:postgres}
 spring.datasource.password=${DB_PASSWORD:postgres}
 spring.datasource.driver-class-name=org.postgresql.Driver
+spring.datasource.hikari.max-lifetime=240000
+spring.datasource.hikari.keepalive-time=60000
 
 # JPA / Hibernate
 spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
+spring.jpa.open-in-view=false
+spring.jpa.show-sql=${JPA_SHOW_SQL:false}
 spring.jpa.properties.hibernate.format_sql=true
-server.port=8080
-spring.web.error.include-message=always
 
-# JWT: chave em BASE64 com no minimo 32 bytes aleatorios (gere com: openssl rand -base64 32)
-# NUNCA use a chave de exemplo em producao; defina a variavel de ambiente JWT_SECRET.
+# CORS
+app.cors.origins=${CORS_ORIGINS:http://localhost:3000,http://localhost:5173}
+
+# JWT (gere uma chave Base64 forte em producao: openssl rand -base64 32)
 app.jwt.secret=${JWT_SECRET:QGNjUmZVallYbjJyNXU4eC9BP0QoRytLYlBkU2dWa1k=}
-app.jwt.expiration-minutes=60
-# Em producao mantenha false (o codigo sera enviado por e-mail / log). Em desenvolvimento local pode usar true.
+app.jwt.expiration-minutes=${JWT_EXPIRATION_MINUTES:60}
 app.auth.expor-codigo-recuperacao=${EXPOR_CODIGO_RECUPERACAO:false}
 
-# Administrador inicial (criado ja APROVADO na primeira subida, se o e-mail nao existir)
-app.admin.nome=Administrador
-app.admin.email=${ADMIN_EMAIL:admin@datawise.local}
-app.admin.senha=${ADMIN_SENHA:troque-esta-senha1}
+# Administrador inicial
+app.admin.nome=${ADMIN_NOME:Administrador}
+app.admin.email=${ADMIN_EMAIL:admin@cti.local}
+app.admin.senha=${ADMIN_PASSWORD:${ADMIN_SENHA:Admin@12345}}
 
-# Upload: maximo de linhas aceitas por envio (AppProperties.upload.maxLinhas)
-app.upload.max-linhas=5000
-
-# ETL em Python (FastAPI): endereco do POST /etl e chave compartilhada (vazia = sem chave)
+# Upload e integracao com Python (FastAPI)
+app.upload.max-linhas=${UPLOAD_MAX_LINHAS:5000}
 app.etl.url=${ETL_URL:http://localhost:8000/etl}
 app.etl.key=${ETL_KEY:}
-
