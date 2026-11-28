@@ -1,12 +1,12 @@
 import { defineStore } from "pinia"
 
 // URL base da API do backend Java (Spring Boot)
-export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8080/api"
-// URL base da API de Analytics em Python (FastAPI)
-export const ETL_API_URL = import.meta.env.VITE_ETL_API_URL || "http://localhost:8000"
+export const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8080/api").replace(/\/+$/, "")
+// URL base da API Python (usada como fallback apenas quando configurada ou em desenvolvimento local)
+export const ETL_API_URL = (import.meta.env.VITE_ETL_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "")).replace(/\/+$/, "")
 
-// Permite usar o sistema mesmo se o backend Java estiver desligado durante desenvolvimento local
-export const MODO_SEM_BACKEND = import.meta.env.VITE_MODO_SEM_BACKEND !== "false"
+// Modo offline explícito para testes sem backend (desativado por padrão por segurança em produção)
+export const MODO_SEM_BACKEND = import.meta.env.VITE_MODO_SEM_BACKEND === "true"
 
 export const useAuthStore = defineStore("auth", {
     state: () => ({
@@ -69,7 +69,7 @@ export const useAuthStore = defineStore("auth", {
                     localStorage.setItem("usuario", JSON.stringify(this.usuario))
                     return true
                 }
-                this.erro = "Não foi possível conectar ao servidor (http://localhost:8080)."
+                this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
                 return false
             } finally {
                 this.carregando = false
@@ -106,7 +106,7 @@ export const useAuthStore = defineStore("auth", {
                 if (MODO_SEM_BACKEND) {
                     return true
                 }
-                this.erro = "Não foi possível conectar ao servidor (http://localhost:8080)."
+                this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
                 return false
             } finally {
                 this.carregando = false

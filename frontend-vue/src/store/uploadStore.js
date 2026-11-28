@@ -390,12 +390,13 @@ export const useUploadStore = defineStore("upload", {
             this.salvarHistoricoLocal()
         },
 
-        // Lista as planilhas salvas no servidor: Java (/api/uploads/lotes) ou Python (/lotes)
+        // Lista as planilhas salvas no servidor: Java (/api/uploads/lotes) ou Python (/lotes) quando configurado
         async carregarLotes() {
             this.lotesCarregando = true
             this.lotesErro = ""
             try {
-                for (const url of [`${API_URL}/uploads/lotes`, `${ETL_API_URL}/lotes`]) {
+                const urls = [`${API_URL}/uploads/lotes`, ...(ETL_API_URL ? [`${ETL_API_URL}/lotes`] : [])]
+                for (const url of urls) {
                     try {
                         const resp = await fetch(url, { headers: cabecalhosAuth() })
                         if (resp.ok) {
@@ -414,7 +415,8 @@ export const useUploadStore = defineStore("upload", {
         // Remove uma planilha salva do servidor e atualiza o estado local
         async removerLote(id) {
             let removido = false
-            for (const url of [`${API_URL}/uploads/${id}`, `${ETL_API_URL}/lotes/${id}`]) {
+            const urls = [`${API_URL}/uploads/${id}`, ...(ETL_API_URL ? [`${ETL_API_URL}/lotes/${id}`] : [])]
+            for (const url of urls) {
                 try {
                     const resp = await fetch(url, { method: "DELETE", headers: cabecalhosAuth() })
                     if (resp.ok || resp.status === 204) {
@@ -438,7 +440,8 @@ export const useUploadStore = defineStore("upload", {
 
         // Abre um lote específico do banco e torna suas estatísticas as ativas no Dashboard/Insights
         async abrirLote(id) {
-            for (const url of [`${API_URL}/uploads/${id}`, `${ETL_API_URL}/lotes/${id}`]) {
+            const urls = [`${API_URL}/uploads/${id}`, ...(ETL_API_URL ? [`${ETL_API_URL}/lotes/${id}`] : [])]
+            for (const url of urls) {
                 try {
                     const resp = await fetch(url, { headers: cabecalhosAuth() })
                     if (resp.ok) {
@@ -582,41 +585,43 @@ export const useUploadStore = defineStore("upload", {
                 // Caso o backend Java não esteja rodando, utiliza a API Python diretamente
             }
 
-            // Comunicação direta com o serviço FastAPI em Python quando o Java estiver desligado
-            try {
-                const payloadPython = {
-                    arquivoNome: this.nomeArquivo || "planilha.csv",
-                    recebidas: this.dadosTratados.length,
-                    invalidas: descartadas,
-                    comAviso: this.erros.filter((e) => e.bloqueante === false).length,
-                    linhas: validas.map((l) => ({
-                        linha: l.numeroLinha,
-                        codigo_cliente: l.codigo_cliente,
-                        nome_cliente: l.nome_cliente,
-                        consultor: l.consultor || null,
-                        segmento: l.segmento || null,
-                        nivel_cliente: l.nivel_cliente,
-                        faturamento_anual: l.faturamento_anual || null,
-                        servicos_contratados: l.servicos_contratados || null,
-                        data_contratacao: l.data_contratacao,
-                        cidade: l.cidade || null,
-                        uf: l.uf || null,
-                    })),
+            // Comunicação direta com o serviço FastAPI em Python apenas quando configurado (ex.: desenvolvimento local)
+            if (ETL_API_URL) {
+                try {
+                    const payloadPython = {
+                        arquivoNome: this.nomeArquivo || "planilha.csv",
+                        recebidas: this.dadosTratados.length,
+                        invalidas: descartadas,
+                        comAviso: this.erros.filter((e) => e.bloqueante === false).length,
+                        linhas: validas.map((l) => ({
+                            linha: l.numeroLinha,
+                            codigo_cliente: l.codigo_cliente,
+                            nome_cliente: l.nome_cliente,
+                            consultor: l.consultor || null,
+                            segmento: l.segmento || null,
+                            nivel_cliente: l.nivel_cliente,
+                            faturamento_anual: l.faturamento_anual || null,
+                            servicos_contratados: l.servicos_contratados || null,
+                            data_contratacao: l.data_contratacao,
+                            cidade: l.cidade || null,
+                            uf: l.uf || null,
+                        })),
+                    }
+                    const respPy = await fetch(`${ETL_API_URL}/etl`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payloadPython),
+                    })
+                    if (respPy.ok) {
+                        const dadosPy = await respPy.json()
+                        this.loteId = dadosPy.loteId || null
+                        this.estatisticas = dadosPy.estatisticas || null
+                        this.mensagemSucesso = `Planilha importada com sucesso! ${validas.length} clientes analisados e salvos.`
+                        return "python"
+                    }
+                } catch {
+                    // Se nenhum serviço remoto estiver ativo, preserva a validação local na tela
                 }
-                const respPy = await fetch(`${ETL_API_URL}/etl`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payloadPython),
-                })
-                if (respPy.ok) {
-                    const dadosPy = await respPy.json()
-                    this.loteId = dadosPy.loteId || null
-                    this.estatisticas = dadosPy.estatisticas || null
-                    this.mensagemSucesso = `Planilha importada com sucesso! ${validas.length} clientes analisados e salvos.`
-                    return "python"
-                }
-            } catch {
-                // Se nenhum serviço remoto estiver ativo, preserva a validação local na tela
             }
             return "local"
         },
@@ -637,19 +642,21 @@ export const useUploadStore = defineStore("upload", {
                     return true
                 }
             } catch {
-                // Caso o Java não responda, tenta consultar direto no serviço Python
+                // Caso o Java não responda, tenta consultar direto no serviço Python quando configurado
             }
 
-            // Busca o último lote processado diretamente na API Python
-            try {
-                const respPy = await fetch(`${ETL_API_URL}/lotes/ultimo`)
-                if (respPy.ok) {
-                    const dadosPy = await respPy.json()
-                    this.aplicarLoteRemoto(dadosPy)
-                    return true
+            // Busca o último lote processado diretamente na API Python apenas quando configurada
+            if (ETL_API_URL) {
+                try {
+                    const respPy = await fetch(`${ETL_API_URL}/lotes/ultimo`)
+                    if (respPy.ok) {
+                        const dadosPy = await respPy.json()
+                        this.aplicarLoteRemoto(dadosPy)
+                        return true
+                    }
+                } catch {
+                    // Nenhum servidor ativo no momento
                 }
-            } catch {
-                // Nenhum servidor ativo no momento
             }
             return false
         },
