@@ -25,11 +25,21 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 log = logging.getLogger("analytics")
 app = FastAPI(title="CTI Insights — ETL em Python", version="1.0.0")
 
-# Libera requisições vindas do navegador durante o desenvolvimento
+
+def _origens_cors() -> list[str]:
+    """Lê as origens autorizadas da variável CORS_ORIGINS (separadas por vírgula)."""
+    bruto = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:5173").strip()
+    origens = [o.strip().rstrip("/") for o in bruto.split(",") if o.strip()]
+    return origens or ["http://localhost:3000", "http://localhost:5173"]
+
+
+_cors_origins = _origens_cors()
+_permite_wildcard = "*" in _cors_origins
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=["*"] if _permite_wildcard else _cors_origins,
+    allow_credentials=not _permite_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -56,7 +66,7 @@ def _engine_azure():
 
 
 def _validar_chave(x_etl_key: str | None) -> None:
-    """Confere o cabeçalho X-ETL-Key quando a variável ETL_API_KEY estiver configurada no .env."""
+    """Confere o cabeçalho X-ETL-Key quando a variável ETL_API_KEY estiver configurada no ambiente."""
     chave = os.getenv("ETL_API_KEY", "").strip()
     if chave and x_etl_key != chave:
         raise HTTPException(status_code=401, detail="Chave do ETL inválida.")
@@ -125,8 +135,9 @@ def excluir_lote(lote_id: int, x_etl_key: str | None = Header(default=None)) -> 
 
 
 @app.post("/testar")
-def testar(linhas: list[dict[str, Any]]) -> dict:
+def testar(linhas: list[dict[str, Any]], x_etl_key: str | None = Header(default=None)) -> dict:
     """Executa a limpeza e o cálculo estatístico em memória, sem gravar nada no banco."""
+    _validar_chave(x_etl_key)
     if not linhas:
         raise HTTPException(status_code=422, detail="Nenhuma linha enviada para teste.")
     res = tratar(pd.DataFrame(linhas).astype(object))

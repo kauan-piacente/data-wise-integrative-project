@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,13 +15,31 @@ from sqlalchemy.exc import OperationalError
 from config import database_url
 
 log = logging.getLogger("analytics")
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "database" / "schema.sql"
+
+
+def _resolver_schema_path() -> Path:
+    """Localiza o arquivo schema.sql tanto no monorepo quanto em containers isolados."""
+    custom = os.getenv("SCHEMA_PATH", "").strip()
+    if custom:
+        return Path(custom)
+    raiz_modulo = Path(__file__).resolve().parent
+    candidatos = [
+        raiz_modulo.parent / "database" / "schema.sql",
+        raiz_modulo / "schema.sql",
+    ]
+    for caminho in candidatos:
+        if caminho.exists():
+            return caminho
+    return candidatos[0]
+
+
+SCHEMA_PATH = _resolver_schema_path()
 
 
 def criar_engine(garantir_banco: bool = True) -> Engine:
     """Abre a conexão com o PostgreSQL e garante que o banco e as tabelas existam."""
     url = database_url()
-    engine = create_engine(url, pool_pre_ping=True)
+    engine = create_engine(url, pool_pre_ping=True, pool_recycle=300)
     if garantir_banco:
         try:
             with engine.connect() as conn:
