@@ -1,7 +1,8 @@
 import { defineStore } from "pinia"
 
-// URL base da API do backend Java (Spring Boot)
-export const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8080/api").replace(/\/+$/, "")
+// URL base da API do backend Java (garante o sufixo /api mesmo se omitido em VITE_API_URL)
+const rawApiUrl = (import.meta.env.VITE_API_URL || "http://localhost:8080/api").trim().replace(/\/+$/, "")
+export const API_URL = rawApiUrl.endsWith("/api") ? rawApiUrl : `${rawApiUrl}/api`
 // URL base da API Python (usada como fallback apenas quando configurada ou em desenvolvimento local)
 export const ETL_API_URL = (import.meta.env.VITE_ETL_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "")).replace(/\/+$/, "")
 
