@@ -59,7 +59,7 @@ Você pode subir ambos automaticamente com o Blueprint `render.yaml`:
 | `JWT_EXPIRATION_MINUTES` | `60` |
 | `EXPOR_CODIGO_RECUPERACAO` | `false` |
 | `CORS_ORIGINS` | `https://SEU-DOMINIO.vercel.app` *(atualize após a Etapa 2)* |
-| `ADMIN_EMAIL` | `admin@cti.local` |
+| `ADMIN_EMAIL` | *(defina o e-mail do administrador inicial)* |
 | `ADMIN_PASSWORD` | *(defina uma senha forte para o admin)* |
 | `ETL_URL` | `https://datawise-analytics-python.onrender.com/etl` *(use a URL real do serviço Python)* |
 | `ETL_KEY` | *(mesma chave configurada em `ETL_API_KEY` no Python)* |

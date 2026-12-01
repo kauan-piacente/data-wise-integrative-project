@@ -71,8 +71,8 @@ EXPOR_CODIGO_RECUPERACAO=false
 
 CORS_ORIGINS=http://localhost:3000,http://localhost:5173
 
-ADMIN_EMAIL=admin@cti.local
-ADMIN_PASSWORD=Admin@12345
+ADMIN_EMAIL=seu-admin@dominio.com
+ADMIN_PASSWORD=defina-uma-senha-forte
 
 ETL_URL=http://localhost:8000/etl
 ETL_KEY=

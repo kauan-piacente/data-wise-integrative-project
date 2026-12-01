@@ -92,7 +92,7 @@ cd backend-java
 ```
 
 * Healthcheck: `http://localhost:8080/api/saude`
-* Administrador inicial criado automaticamente: `admin@cti.local` / `Admin@12345` *(ou o valor definido em `ADMIN_EMAIL` e `ADMIN_PASSWORD`)*.
+* Administrador inicial criado automaticamente na primeira subida usando `ADMIN_EMAIL` e `ADMIN_PASSWORD` configurados no `backend-java/.env`.
 
 *(No Linux/macOS, use `./mvnw spring-boot:run`.)*
 
