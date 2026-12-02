@@ -9,9 +9,10 @@ CREATE TABLE IF NOT EXISTS usuarios (
     senha_hash  VARCHAR(255) NOT NULL,
     matricula   VARCHAR(30),
     turma       VARCHAR(60),
-    profile     VARCHAR(20)  NOT NULL DEFAULT 'USER',
-    status      VARCHAR(20)  NOT NULL DEFAULT 'PENDENTE',
-    criado_em   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
+    profile       VARCHAR(20)  NOT NULL DEFAULT 'USER',
+    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDENTE',
+    token_version INTEGER      NOT NULL DEFAULT 0,
+    criado_em     TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Códigos temporários para recuperação de senha (armazenados sempre com hash BCrypt)
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS token_recuperacao_senha (
     usuario_id  BIGINT       NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
     codigo_hash VARCHAR(255) NOT NULL,
     expira_em   TIMESTAMP    NOT NULL,
+    tentativas  INTEGER      NOT NULL DEFAULT 0,
     usado       BOOLEAN      NOT NULL DEFAULT FALSE,
     criado_em   TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -35,6 +37,14 @@ CREATE TABLE IF NOT EXISTS upload_lote (
     linhas_invalidas  INTEGER      NOT NULL DEFAULT 0,
     linhas_com_aviso  INTEGER      NOT NULL DEFAULT 0,
     mensagem          VARCHAR(500)
+);
+
+-- Planilhas removidas da visualização individual de usuários comuns (sem apagar do banco)
+CREATE TABLE IF NOT EXISTS upload_lote_oculto (
+    usuario_id  BIGINT    NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+    lote_id     BIGINT    NOT NULL REFERENCES upload_lote(id) ON DELETE CASCADE,
+    ocultado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (usuario_id, lote_id)
 );
 
 -- Cadastros auxiliares padronizados durante o tratamento dos dados
@@ -89,3 +99,4 @@ CREATE TABLE IF NOT EXISTS estatistica_lote (
 CREATE INDEX IF NOT EXISTS idx_cliente_lote ON cliente(lote_id);
 CREATE INDEX IF NOT EXISTS idx_contrato_cliente ON contrato(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_upload_lote_enviado_em ON upload_lote(enviado_em DESC);
+CREATE INDEX IF NOT EXISTS idx_upload_lote_oculto_usuario ON upload_lote_oculto(usuario_id);
