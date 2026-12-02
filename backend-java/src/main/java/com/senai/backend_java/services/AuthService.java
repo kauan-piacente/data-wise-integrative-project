@@ -11,7 +11,9 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,11 +41,15 @@ public class AuthService {
   private static final Logger log = LoggerFactory.getLogger(AuthService.class);
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final int EXPIRACAO_CODIGO_MINUTOS = 15;
+  private static final int MAX_TENTATIVAS_CODIGO = 5;
+  // Hash válido usado para igualar o tempo de verificação quando o e-mail não existe (mitiga enumeração por timing)
+  private static final String DUMMY_BCRYPT = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi6M1T5rX0x6g6P5hR5kF1u8p2Y6W2e";
 
   private final UsuarioRepository repository;
   private final TokenRecuperacaoSenhaRepository tokenRepository;
   private final PasswordEncoder encoder;
   private final JwtService jwt;
+  private final JdbcTemplate jdbc;
   private final boolean exporCodigoRecuperacao;
 
   public AuthService(
@@ -51,19 +57,22 @@ public class AuthService {
       TokenRecuperacaoSenhaRepository tokenRepository,
       PasswordEncoder encoder,
       JwtService jwt,
+      JdbcTemplate jdbc,
       @Value("${app.auth.expor-codigo-recuperacao:false}") boolean exporCodigoRecuperacao) {
     this.repository = repository;
     this.tokenRepository = tokenRepository;
     this.encoder = encoder;
     this.jwt = jwt;
+    this.jdbc = jdbc;
     this.exporCodigoRecuperacao = exporCodigoRecuperacao;
   }
 
   /**
-   * Cria um usuário com status APROVADO para permitir login imediato após o cadastro.
+   * Cria um usuário com status PENDENTE aguardando aprovação de um administrador.
    *
    * @throws ApiException 400 se a senha passar de 72 bytes; 409 se o e-mail já existir
    */
+  @Transactional
   public UsuarioResponse cadastrar(CadastroRequest dados) {
     String email = dados.email().trim().toLowerCase(Locale.ROOT);
 
@@ -78,8 +87,12 @@ public class AuthService {
     user.setEmail(email);
     user.setSenhaHash(encoder.encode(dados.senha()));
     user.setPerfil(Profile.USER);
-    user.setStatus(StatusUsuario.APROVADO);
-    return UsuarioResponse.de(repository.save(user));
+    user.setStatus(StatusUsuario.PENDENTE);
+    try {
+      return UsuarioResponse.de(repository.saveAndFlush(user));
+    } catch (DataIntegrityViolationException e) {
+      throw new ApiException(HttpStatus.CONFLICT, "E-mail já cadastrado.");
+    }
   }
 
   /**
@@ -90,7 +103,11 @@ public class AuthService {
   public LoginResponse entrar(LoginRequest dados) {
     Usuario user = repository.findByEmailIgnoreCase(dados.email().trim()).orElse(null);
 
-    if (user == null || !encoder.matches(dados.senha(), user.getSenhaHash())) {
+    if (user == null) {
+      encoder.matches(dados.senha(), DUMMY_BCRYPT);
+      throw new ApiException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos.");
+    }
+    if (!encoder.matches(dados.senha(), user.getSenhaHash())) {
       throw new ApiException(HttpStatus.UNAUTHORIZED, "E-mail ou senha incorretos.");
     }
 
@@ -110,6 +127,7 @@ public class AuthService {
    *
    * @throws ApiException 401 se o usuário da sessão não existir; 409 se o novo e-mail já estiver em uso
    */
+  @Transactional
   public LoginResponse atualizarPerfil(String emailAtual, AtualizarPerfilRequest dados) {
     Usuario user = repository.findByEmailIgnoreCase(emailAtual)
         .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Sessão inválida. Entre novamente."));
@@ -123,9 +141,12 @@ public class AuthService {
 
     user.setNome(novoNome);
     user.setEmail(novoEmail);
-    Usuario salvo = repository.save(user);
-
-    return new LoginResponse(jwt.gerar(salvo), "Bearer", UsuarioResponse.de(salvo));
+    try {
+      Usuario salvo = repository.saveAndFlush(user);
+      return new LoginResponse(jwt.gerar(salvo), "Bearer", UsuarioResponse.de(salvo));
+    } catch (DataIntegrityViolationException e) {
+      throw new ApiException(HttpStatus.CONFLICT, "Este e-mail já está cadastrado em outra conta.");
+    }
   }
 
   /**
@@ -136,10 +157,11 @@ public class AuthService {
   public Map<String, Object> solicitarRecuperacao(String emailInformado) {
     String email = emailInformado.trim().toLowerCase(Locale.ROOT);
     Map<String, Object> resposta = new LinkedHashMap<>();
-    resposta.put("mensagem", "Se o e-mail estiver cadastrado, enviamos um código de verificação válido por 15 minutos.");
+    resposta.put("mensagem", "Se o e-mail estiver cadastrado e ativo, enviamos um código de verificação válido por 15 minutos.");
 
     Usuario user = repository.findByEmailIgnoreCase(email).orElse(null);
-    if (user == null) {
+    if (user == null || user.getStatus() != StatusUsuario.APROVADO) {
+      encoder.encode("000000");
       return resposta;
     }
 
@@ -157,10 +179,11 @@ public class AuthService {
     novoToken.setUsuario(user);
     novoToken.setCodigoHash(encoder.encode(codigo));
     novoToken.setExpiraEm(LocalDateTime.now().plusMinutes(EXPIRACAO_CODIGO_MINUTOS));
+    novoToken.setTentativas(0);
     novoToken.setUsado(false);
     tokenRepository.save(novoToken);
 
-    log.info("Código de recuperação gerado para {}: {} (expira em {} min)", email, codigo, EXPIRACAO_CODIGO_MINUTOS);
+    log.info("Solicitação de recuperação processada para o usuário id={}", user.getId());
     if (exporCodigoRecuperacao) {
       resposta.put("codigoTeste", codigo);
     }
@@ -168,7 +191,8 @@ public class AuthService {
   }
 
   /**
-   * Valida o código temporário e atualiza a senha do usuário.
+   * Valida o código temporário (com limite de tentativas e consumo atômico), atualiza a senha
+   * e incrementa tokenVersion para revogar sessões anteriores.
    */
   @Transactional
   public Map<String, String> redefinirSenha(RedefinirSenhaRequest dados) {
@@ -179,20 +203,35 @@ public class AuthService {
 
     Usuario user = repository.findByEmailIgnoreCase(email)
         .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado."));
+    if (user.getStatus() != StatusUsuario.APROVADO) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado.");
+    }
 
     TokenRecuperacaoSenha token = tokenRepository
         .findTopByUsuarioIdAndUsadoFalseOrderByCriadoEmDesc(user.getId())
         .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado."));
 
-    if (token.getExpiraEm().isBefore(LocalDateTime.now()) || !encoder.matches(dados.codigo().trim(), token.getCodigoHash())) {
+    if (token.getTentativas() >= MAX_TENTATIVAS_CODIGO || token.getExpiraEm().isBefore(LocalDateTime.now())) {
+      jdbc.update("UPDATE token_recuperacao_senha SET usado = true WHERE id = ?", token.getId());
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado.");
+    }
+
+    if (!encoder.matches(dados.codigo().trim(), token.getCodigoHash())) {
+      jdbc.update(
+          "UPDATE token_recuperacao_senha SET tentativas = tentativas + 1, "
+              + "usado = CASE WHEN tentativas + 1 >= ? THEN true ELSE usado END "
+              + "WHERE id = ? AND usado = false",
+          MAX_TENTATIVAS_CODIGO, token.getId());
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado.");
+    }
+
+    if (tokenRepository.marcarComoUsadoSeDisponivel(token.getId()) == 0) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "Código inválido ou expirado.");
     }
 
     user.setSenhaHash(encoder.encode(dados.novaSenha()));
+    user.incrementarTokenVersion();
     repository.save(user);
-
-    token.setUsado(true);
-    tokenRepository.save(token);
 
     return Map.of("mensagem", "Senha redefinida com sucesso! Você já pode entrar com a nova senha.");
   }

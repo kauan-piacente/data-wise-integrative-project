@@ -4,6 +4,7 @@ import java.security.Principal;
 import java.util.Map;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -11,7 +12,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.senai.backend_java.dto.AtualizarPerfilRequest;
 import com.senai.backend_java.dto.CadastroRequest;
@@ -20,9 +20,8 @@ import com.senai.backend_java.dto.LoginResponse;
 import com.senai.backend_java.dto.RedefinirSenhaRequest;
 import com.senai.backend_java.dto.SolicitarRecuperacaoRequest;
 import com.senai.backend_java.dto.UsuarioResponse;
-import com.senai.backend_java.models.Usuario;
-import com.senai.backend_java.repositories.UsuarioRepository;
 import com.senai.backend_java.services.AuthService;
+import com.senai.backend_java.services.UsuarioService;
 
 import jakarta.validation.Valid;
 
@@ -30,11 +29,11 @@ import jakarta.validation.Valid;
 @RequestMapping("/api")
 public class AuthController {
   private final AuthService service;
-  private final UsuarioRepository repository;
+  private final UsuarioService usuarioService;
 
-  public AuthController(AuthService service, UsuarioRepository repository){
+  public AuthController(AuthService service, UsuarioService usuarioService){
     this.service = service;
-    this.repository = repository;
+    this.usuarioService = usuarioService;
   }
 
   @PostMapping("/auth/cadastro")
@@ -59,9 +58,8 @@ public class AuthController {
   }
 
   @GetMapping("/auth/me")
-  public UsuarioResponse me(Principal principal){
-    Usuario user = repository.findByEmailIgnoreCase(principal.getName()).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-    return  UsuarioResponse.de(user);
+  public UsuarioResponse me(Authentication authentication){
+    return UsuarioResponse.de(usuarioService.atual(authentication));
   }
 
   @PutMapping("/auth/me")
@@ -71,10 +69,4 @@ public class AuthController {
 
   @GetMapping("/saude")
   public Map<String, String> saude() { return Map.of("status", "ok"); }
-
-  @GetMapping("/public")
-  public Map<String, String> publico() { return Map.of("mensagem", "Rota pública"); }
-
-  @GetMapping("/privado")
-  public Map<String, String> privado() { return Map.of("mensagem", "JWT Válido!"); }
 }

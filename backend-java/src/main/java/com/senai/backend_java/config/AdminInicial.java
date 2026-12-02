@@ -1,11 +1,13 @@
 package com.senai.backend_java.config;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -21,6 +23,7 @@ import com.senai.backend_java.repositories.UsuarioRepository;
  * Se o e-mail já existir, não faz nada (é seguro reiniciar a aplicação).
  */
 @Component
+@Order(2)
 public class AdminInicial implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(AdminInicial.class);
 
@@ -40,6 +43,13 @@ public class AdminInicial implements ApplicationRunner {
         if (admin == null || vazio(admin.email()) || vazio(admin.senha())) {
             log.warn("app.admin não configurado: nenhum administrador inicial foi criado.");
             return;
+        }
+        if (admin.senha().getBytes(StandardCharsets.UTF_8).length > 72) {
+            log.error("app.admin.senha excede o limite de 72 bytes do BCrypt. Administrador inicial não criado.");
+            return;
+        }
+        if (admin.senha().length() < 8) {
+            log.warn("app.admin.senha possui menos de 8 caracteres. Recomenda-se uma senha mais forte.");
         }
         String email = admin.email().trim().toLowerCase(Locale.ROOT);
         if (repo.existsByEmailIgnoreCase(email)) return;   // já existe: não sobrescreve senha nem dados

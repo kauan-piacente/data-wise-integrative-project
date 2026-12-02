@@ -34,6 +34,9 @@ public class Usuario {
     @Column(nullable = false, length = 20)                                         // coluna obrigatória
     private StatusUsuario status = StatusUsuario.PENDENTE; 
 
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion = 0;
+
     @Column(name = "criado_em", nullable = false)                                  // coluna criado_em
     private LocalDateTime criadoEm;
 
@@ -55,6 +58,9 @@ public class Usuario {
     public void setTurma(String turma) { this.turma = turma; }
     public StatusUsuario getStatus() { return status; }                       // usado na tela de liberação de acesso
     public void setStatus(StatusUsuario status) { this.status = status; }
+    public int getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(int tokenVersion) { this.tokenVersion = tokenVersion; }
+    public void incrementarTokenVersion() { this.tokenVersion++; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
 
     /**

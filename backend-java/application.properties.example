@@ -3,7 +3,7 @@ spring.application.name=backend-java
 spring.config.import=optional:file:.env[.properties]
 
 server.port=${PORT:8080}
-spring.web.error.include-message=always
+spring.web.error.include-message=never
 
 # Conexao com PostgreSQL (Azure ou local)
 spring.datasource.url=${DB_URL:jdbc:postgresql://localhost:5432/data-wize?sslmode=prefer}
@@ -14,7 +14,7 @@ spring.datasource.hikari.max-lifetime=240000
 spring.datasource.hikari.keepalive-time=60000
 
 # JPA / Hibernate
-spring.jpa.hibernate.ddl-auto=update
+spring.jpa.hibernate.ddl-auto=none
 spring.jpa.open-in-view=false
 spring.jpa.show-sql=${JPA_SHOW_SQL:false}
 spring.jpa.properties.hibernate.format_sql=true
@@ -22,8 +22,8 @@ spring.jpa.properties.hibernate.format_sql=true
 # CORS
 app.cors.origins=${CORS_ORIGINS:http://localhost:3000,http://localhost:5173}
 
-# JWT (gere uma chave Base64 forte em producao: openssl rand -base64 32)
-app.jwt.secret=${JWT_SECRET:QGNjUmZVallYbjJyNXU4eC9BP0QoRytLYlBkU2dWa1k=}
+# JWT (gere uma chave Base64 forte: openssl rand -base64 32)
+app.jwt.secret=${JWT_SECRET:}
 app.jwt.expiration-minutes=${JWT_EXPIRATION_MINUTES:60}
 app.auth.expor-codigo-recuperacao=${EXPOR_CODIGO_RECUPERACAO:false}
 

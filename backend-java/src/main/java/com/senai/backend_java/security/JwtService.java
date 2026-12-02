@@ -40,15 +40,27 @@ public class JwtService {
         this.expiracaoMinutos = props.jwt().expirationMinutes() > 0 ? props.jwt().expirationMinutes() : 60;
     }
 
-    /** Cria um token cujo "subject" é o e-mail do usuário. */
+    /** Cria um token com subject=e-mail, uid e versão do token (para revogação imediata). */
     public String gerar(Usuario usuario) {
         Instant agora = Instant.now();
         return Jwts.builder()
                 .subject(usuario.getEmail())                                    // identidade dentro do token
+                .claim("uid", usuario.getId())
+                .claim("tv", usuario.getTokenVersion())
                 .issuedAt(Date.from(agora))
                 .expiration(Date.from(agora.plusSeconds(expiracaoMinutos * 60)))
                 .signWith(chave, Jwts.SIG.HS256)
                 .compact();
+    }
+
+    /**
+     * Confere assinatura e validade e devolve todas as claims do token.
+     *
+     * @throws io.jsonwebtoken.JwtException se o token for inválido, adulterado ou expirado
+     */
+    public Claims extrairClaimsValidadas(String token) {
+        return Jwts.parser().verifyWith(chave).build()
+                .parseSignedClaims(token).getPayload();
     }
 
     /**
@@ -57,8 +69,6 @@ public class JwtService {
      * @throws io.jsonwebtoken.JwtException se o token for inválido, adulterado ou expirado
      */
     public String extrairEmailValidado(String token) {
-        Claims claims = Jwts.parser().verifyWith(chave).build()
-                .parseSignedClaims(token).getPayload();
-        return claims.getSubject();
+        return extrairClaimsValidadas(token).getSubject();
     }
 }

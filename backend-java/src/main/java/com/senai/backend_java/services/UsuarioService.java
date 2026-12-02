@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.senai.backend_java.config.ApiException;
 import com.senai.backend_java.dto.UsuarioResponse;
@@ -56,6 +57,7 @@ public class UsuarioService {
      * @param quemAltera usuário logado (admin) que está fazendo a alteração
      * @throws ApiException 404 se o alvo não existe; 400 se o admin tentar alterar a si mesmo
      */
+    @Transactional
     public UsuarioResponse alterarStatus(Long id, StatusUsuario novoStatus, Usuario quemAltera) {
         if (novoStatus == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Informe o novo status.");
@@ -66,6 +68,9 @@ public class UsuarioService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Você não pode alterar o seu próprio acesso.");
         }
         alvo.setStatus(novoStatus);
+        if (novoStatus != StatusUsuario.APROVADO) {
+            alvo.incrementarTokenVersion();
+        }
         return UsuarioResponse.de(repo.save(alvo));
     }
 }

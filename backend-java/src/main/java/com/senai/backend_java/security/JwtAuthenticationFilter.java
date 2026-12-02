@@ -13,6 +13,7 @@ import com.senai.backend_java.models.StatusUsuario;
 import com.senai.backend_java.models.Usuario;
 import com.senai.backend_java.repositories.UsuarioRepository;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -42,13 +43,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (cabecalho != null && cabecalho.startsWith("Bearer ")) {
             String token = cabecalho.substring(7);
             try {
-                String email = jwt.extrairEmailValidado(token); // Verifica assinatura e expiração.
-                Usuario usuario = repository.findByEmailIgnoreCase(email).orElse(null);
-                // só autentica quem existe E foi aprovado pelo admin; bloqueado/pendente perde o acesso na hora,
-                // mesmo que ainda tenha um token válido guardado no navegador
-                if (usuario != null && usuario.getStatus() == StatusUsuario.APROVADO) {
+                Claims claims = jwt.extrairClaimsValidadas(token); // Verifica assinatura e expiração.
+                Number uid = claims.get("uid", Number.class);
+                Usuario usuario = uid != null
+                        ? repository.findById(uid.longValue()).orElse(null)
+                        : repository.findByEmailIgnoreCase(claims.getSubject()).orElse(null);
+
+                Number tv = claims.get("tv", Number.class);
+                boolean versaoValida = usuario != null && (tv == null || tv.intValue() == usuario.getTokenVersion());
+
+                // só autentica quem existe, foi aprovado pelo admin e possui versão de token válida
+                if (versaoValida && usuario.getStatus() == StatusUsuario.APROVADO) {
                     var autoridades = List.of(new SimpleGrantedAuthority("ROLE_" + usuario.getPerfil().name()));
-                    var autenticacao = new UsernamePasswordAuthenticationToken(email, null, autoridades);
+                    var autenticacao = new UsernamePasswordAuthenticationToken(usuario.getEmail(), null, autoridades);
                     SecurityContextHolder.getContext().setAuthentication(autenticacao);
                 }
             } catch (JwtException | IllegalArgumentException ex) {

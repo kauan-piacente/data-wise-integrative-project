@@ -16,6 +16,9 @@ import com.senai.backend_java.dto.UsuarioResponse;
 import com.senai.backend_java.models.StatusUsuario;
 import com.senai.backend_java.services.UsuarioService;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+
 /**
  * Tela de liberação de acesso (somente ADMIN).
  * <ul>
@@ -34,7 +37,7 @@ public class UsuarioAdminController {
     }
 
     /** Corpo do PATCH. Record dentro do controller porque só é usado aqui. */
-    public record AlterarStatusRequest(StatusUsuario status) {}
+    public record AlterarStatusRequest(@NotNull(message = "Informe o novo status.") StatusUsuario status) {}
 
     @GetMapping
     public List<UsuarioResponse> listar(@RequestParam(required = false) StatusUsuario status) {
@@ -42,7 +45,7 @@ public class UsuarioAdminController {
     }
 
     @PatchMapping("/{id}/status")
-    public UsuarioResponse alterarStatus(@PathVariable Long id, @RequestBody AlterarStatusRequest pedido,
+    public UsuarioResponse alterarStatus(@PathVariable Long id, @Valid @RequestBody AlterarStatusRequest pedido,
                                          Authentication authentication) {
         return service.alterarStatus(id, pedido.status(), service.atual(authentication));
     }

@@ -22,6 +22,9 @@ public class TokenRecuperacaoSenha {
     private LocalDateTime expiraEm;
 
     @Column(nullable = false)
+    private int tentativas = 0;
+
+    @Column(nullable = false)
     private boolean usado = false;
 
     @Column(name = "criado_em", nullable = false)
@@ -41,6 +44,8 @@ public class TokenRecuperacaoSenha {
     public void setCodigoHash(String codigoHash) { this.codigoHash = codigoHash; }
     public LocalDateTime getExpiraEm() { return expiraEm; }
     public void setExpiraEm(LocalDateTime expiraEm) { this.expiraEm = expiraEm; }
+    public int getTentativas() { return tentativas; }
+    public void setTentativas(int tentativas) { this.tentativas = tentativas; }
     public boolean isUsado() { return usado; }
     public void setUsado(boolean usado) { this.usado = usado; }
     public LocalDateTime getCriadoEm() { return criadoEm; }
