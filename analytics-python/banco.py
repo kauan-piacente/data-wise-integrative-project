@@ -15,6 +15,7 @@ from sqlalchemy.exc import OperationalError
 from config import database_url
 
 log = logging.getLogger("analytics")
+TABELAS_AUXILIARES = frozenset({"consultor", "segmento", "servico"})
 
 
 def _resolver_schema_path() -> Path:
@@ -65,29 +66,20 @@ def criar_engine(garantir_banco: bool = True) -> Engine:
 
 
 def garantir_schema(engine: Engine) -> None:
-    """Executa o arquivo database/schema.sql para garantir que todas as tabelas estejam criadas."""
+    """Executa o arquivo database/schema.sql de forma não destrutiva para garantir as tabelas."""
     if not SCHEMA_PATH.exists():
+        log.warning("Arquivo de schema não encontrado em %s; pulando verificação.", SCHEMA_PATH)
         return
     sql_script = SCHEMA_PATH.read_text(encoding="utf-8")
     if not sql_script.strip() or "CREATE TABLE" not in sql_script.upper():
         return
     with engine.begin() as conn:
-        tem_cliente = conn.execute(text(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
-            "WHERE table_schema = 'public' AND table_name = 'cliente')"
-        )).scalar()
-        if tem_cliente:
-            tem_lote_id = conn.execute(text(
-                "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
-                "WHERE table_schema = 'public' AND table_name = 'cliente' AND column_name = 'lote_id')"
-            )).scalar()
-            if not tem_lote_id:
-                log.warning("Estrutura antiga detectada na tabela 'cliente'. Atualizando tabelas do ETL...")
-                for tabela in ("insight", "telemetria", "contrato", "cliente", "servico", "segmento", "consultor", "estatistica_lote", "upload_lote"):
-                    conn.execute(text(f"DROP TABLE IF EXISTS {tabela} CASCADE"))
-
         for comando in sql_script.split(";"):
-            cmd = comando.strip()
+            linhas_uteis = [
+                linha for linha in comando.splitlines()
+                if linha.strip() and not linha.strip().startswith("--")
+            ]
+            cmd = "\n".join(linhas_uteis).strip()
             if cmd:
                 conn.execute(text(cmd))
 
@@ -104,66 +96,114 @@ def criar_lote(engine: Engine, arquivo_nome: str, recebidas: int,
         return int(conn.execute(
             text("INSERT INTO upload_lote (arquivo_nome, enviado_em, status, total_linhas, "
                  "linhas_validas, linhas_invalidas, linhas_com_aviso, mensagem) "
-                 "VALUES (:a, :e, 'PROCESSANDO', :t, :v, :i, :c, 'ETL em andamento...') RETURNING id"),
+                 "VALUES (:a, :e, 'PROCESSANDO', :t, :v, :i, :c, 'Processamento em andamento...') RETURNING id"),
             {"a": arquivo_nome[:255], "e": agora_utc(), "t": recebidas,
              "v": validas, "i": invalidas, "c": com_aviso}).scalar_one())
 
 
 def marcar_erro(engine: Engine, lote_id: int, mensagem: str) -> None:
-    """Atualiza o status do lote para ERRO e registra o motivo da falha."""
+    """Atualiza o status do lote para ERRO e registra a mensagem sanitizada."""
     with engine.begin() as conn:
         conn.execute(text("UPDATE upload_lote SET status = 'ERRO', mensagem = :m WHERE id = :id"),
                      {"id": lote_id, "m": mensagem[:480]})
 
 
-def gravar_resultado(engine: Engine, lote_id: int, tratado: pd.DataFrame, payload: dict, rejeitadas_etl: int) -> None:
-    """Salva clientes, contratos e estatísticas do lote dentro de uma única transação."""
+def _resolver_ids_lote(conn, tabela: str, nomes: set[str]) -> dict[str, int]:
+    """Insere em lote os nomes ausentes e retorna o mapa nome -> id para a tabela auxiliar."""
+    if tabela not in TABELAS_AUXILIARES:
+        raise ValueError(f"Tabela auxiliar não permitida: {tabela}")
+    if not nomes:
+        return {}
+    lista = [{"n": nome} for nome in sorted(nomes)]
+    conn.execute(text(f"INSERT INTO {tabela} (nome) VALUES (:n) ON CONFLICT (nome) DO NOTHING"), lista)
+    rows = conn.execute(
+        text(f"SELECT id, nome FROM {tabela} WHERE nome = ANY(:nomes)"),
+        {"nomes": list(nomes)},
+    ).all()
+    return {str(r.nome): int(r.id) for r in rows}
+
+
+def gravar_resultado(engine: Engine, lote_id: int, tratado: pd.DataFrame, payload: dict,
+                     rejeitadas_etl: int, total_recebidas: int) -> None:
+    """Salva clientes, contratos e estatísticas do lote em lote dentro de uma única transação."""
     with engine.begin() as conn:
-        # Remove dados anteriores caso o mesmo lote seja reprocessado
         conn.execute(text("DELETE FROM cliente WHERE lote_id = :l"), {"l": lote_id})
         conn.execute(text("DELETE FROM estatistica_lote WHERE lote_id = :l"), {"l": lote_id})
 
-        consultores: dict[str, int] = {}
-        segmentos: dict[str, int] = {}
-        servicos: dict[str, int] = {}
+        nomes_consultores = {str(v)[:120] for v in tratado["consultor"] if isinstance(v, str) and v}
+        nomes_segmentos = {str(v)[:40] for v in tratado["segmento"] if isinstance(v, str) and v}
+        nomes_servicos = {
+            str(s)[:120]
+            for lista in tratado["servicos"]
+            for s in lista
+            if isinstance(s, str) and s
+        }
 
-        def id_de(tabela: str, nome: str, cache: dict[str, int]) -> int:
-            """Busca ou insere um registro nas tabelas auxiliares (consultor, segmento ou servico)."""
-            if nome not in cache:
-                conn.execute(text(f"INSERT INTO {tabela} (nome) VALUES (:n) ON CONFLICT (nome) DO NOTHING"), {"n": nome})
-                cache[nome] = int(conn.execute(text(f"SELECT id FROM {tabela} WHERE nome = :n"), {"n": nome}).scalar_one())
-            return cache[nome]
+        consultores = _resolver_ids_lote(conn, "consultor", nomes_consultores)
+        segmentos = _resolver_ids_lote(conn, "segmento", nomes_segmentos)
+        servicos = _resolver_ids_lote(conn, "servico", nomes_servicos)
 
+        clientes_params = []
         for r in tratado.itertuples(index=False):
-            cliente_id = int(conn.execute(text("""
-                INSERT INTO cliente (lote_id, codigo_cti, nome, consultor_id, segmento_id, nivel, faturamento_anual, cidade, uf)
-                VALUES (:lote, :codigo, :nome, :consultor, :segmento, :nivel, :fat, :cidade, :uf)
-                RETURNING id
-            """), {
-                "lote": lote_id, "codigo": r.codigo_cliente[:60], "nome": r.nome_cliente[:255],
-                "consultor": id_de("consultor", r.consultor[:120], consultores),
-                "segmento": id_de("segmento", r.segmento[:40], segmentos),
-                "nivel": r.nivel_cliente, "fat": round(float(r.faturamento_anual), 2),
+            clientes_params.append({
+                "lote": lote_id,
+                "codigo": r.codigo_cliente[:60],
+                "nome": r.nome_cliente[:255],
+                "consultor": consultores[r.consultor[:120]],
+                "segmento": segmentos[r.segmento[:40]],
+                "nivel": r.nivel_cliente,
+                "fat": round(float(r.faturamento_anual), 2),
                 "cidade": r.cidade[:120] if isinstance(r.cidade, str) else None,
                 "uf": r.uf if isinstance(r.uf, str) else None,
-            }).scalar_one())
+            })
 
-            for nome_servico in r.servicos:
+        if clientes_params:
+            conn.execute(text("""
+                INSERT INTO cliente (lote_id, codigo_cti, nome, consultor_id, segmento_id, nivel, faturamento_anual, cidade, uf)
+                VALUES (:lote, :codigo, :nome, :consultor, :segmento, :nivel, :fat, :cidade, :uf)
+            """), clientes_params)
+
+            rows_cli = conn.execute(
+                text("SELECT id, codigo_cti FROM cliente WHERE lote_id = :l"),
+                {"l": lote_id},
+            ).all()
+            ids_cliente = {str(row.codigo_cti): int(row.id) for row in rows_cli}
+
+            contratos_params = []
+            for r in tratado.itertuples(index=False):
+                cid = ids_cliente.get(r.codigo_cliente[:60])
+                if cid is None:
+                    continue
+                data_c = r.data_contratacao.date()
+                for nome_servico in r.servicos:
+                    sid = servicos.get(nome_servico[:120])
+                    if sid is not None:
+                        contratos_params.append({"c": cid, "s": sid, "d": data_c})
+
+            if contratos_params:
                 conn.execute(text("""
                     INSERT INTO contrato (cliente_id, servico_id, data_contratacao)
                     VALUES (:c, :s, :d)
                     ON CONFLICT (cliente_id, servico_id) DO NOTHING
-                """), {"c": cliente_id, "s": id_de("servico", nome_servico[:120], servicos),
-                       "d": r.data_contratacao.date()})
+                """), contratos_params)
 
         conn.execute(text("INSERT INTO estatistica_lote (lote_id, gerado_em, resultado) VALUES (:l, :g, :r)"),
                      {"l": lote_id, "g": agora_utc(), "r": json.dumps(payload, ensure_ascii=False)})
 
-        mensagem = f"Importação concluída: {len(tratado)} clientes analisados"
+        linhas_validas = int(len(tratado))
+        linhas_invalidas = max(0, int(total_recebidas - linhas_validas))
+        mensagem = f"Importação concluída: {linhas_validas} clientes analisados"
         if rejeitadas_etl:
             mensagem += f", {rejeitadas_etl} linhas ignoradas por inconsistência"
-        conn.execute(text("UPDATE upload_lote SET status = 'PROCESSADO', mensagem = :m WHERE id = :id"),
-                     {"id": lote_id, "m": mensagem + "."})
+        conn.execute(text("""
+            UPDATE upload_lote
+            SET status = 'PROCESSADO',
+                linhas_validas = :v,
+                linhas_invalidas = :i,
+                mensagem = :m
+            WHERE id = :id
+        """), {"id": lote_id, "v": linhas_validas, "i": linhas_invalidas, "m": mensagem + "."})
+
     log.info("Lote %s gravado: %s clientes, %s consultores, %s segmentos, %s serviços",
              lote_id, len(tratado), len(consultores), len(segmentos), len(servicos))
 

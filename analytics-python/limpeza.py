@@ -130,16 +130,17 @@ def padronizar_segmento(texto: str | None) -> tuple[str | None, bool]:
     return titulo(texto), False
 
 
-def padronizar_servicos(texto: str | None) -> list[str]:
+def padronizar_servicos(texto) -> list[str]:
     """Separa a lista de serviços contratados, padroniza os nomes e remove duplicatas."""
-    if texto is None:
+    if texto is None or (isinstance(texto, float) and math.isnan(texto)):
         return []
+    partes = texto if isinstance(texto, (list, tuple)) else re.split(r"[;,|]", str(texto))
     vistos: list[str] = []
-    for parte in re.split(r"[;,]", texto):
-        parte = limpar_texto(parte)
-        if not parte:
+    for parte in partes:
+        parte_limpa = limpar_texto(parte)
+        if not parte_limpa:
             continue
-        nome = SERVICOS.get(_simples(parte)) or titulo(parte)
+        nome = SERVICOS.get(_simples(parte_limpa)) or titulo(parte_limpa)
         if nome not in vistos:
             vistos.append(nome)
     return vistos
@@ -147,11 +148,11 @@ def padronizar_servicos(texto: str | None) -> list[str]:
 
 def parse_numero(v) -> float | None:
     """Converte valores numéricos ou textos monetários (brasileiro ou americano) para float."""
-    if _vazio(v):
+    if _vazio(v) or isinstance(v, bool):
         return None
     if isinstance(v, (int, float)):
         return float(v) if math.isfinite(float(v)) else None
-    t = re.sub(r"\s", "", str(v).replace("R$", "").replace("\u00a0", ""))
+    t = re.sub(r"\s", "", re.sub(r"R\$", "", str(v), flags=re.IGNORECASE).replace("\u00a0", ""))
     if not re.fullmatch(r"-?[0-9.,]+", t or ""):
         return None
     if "." in t and "," in t:
@@ -170,18 +171,25 @@ def parse_data(v) -> date | None:
     """Converte datas nos formatos ISO (aaaa-mm-dd) ou brasileiro (dd/mm/aaaa) para objeto date."""
     if _vazio(v):
         return None
+    ano_max = datetime.now().year + 5
+    d: date | None = None
     if isinstance(v, (datetime, pd.Timestamp)):
-        return v.date()
-    if isinstance(v, date):
-        return v
-    t = str(v).strip()
-    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$", t)
-    try:
-        if m:
-            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
-        return datetime.strptime(t, "%d/%m/%Y").date()
-    except ValueError:
+        d = v.date()
+    elif isinstance(v, date):
+        d = v
+    else:
+        t = str(v).strip()
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}.*)?$", t)
+        try:
+            if m:
+                d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            else:
+                d = datetime.strptime(t, "%d/%m/%Y").date()
+        except ValueError:
+            return None
+    if d.year < 1990 or d.year > ano_max:
         return None
+    return d
 
 
 @dataclass
@@ -198,6 +206,8 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
     """Executa todo o fluxo de limpeza, padronização e validação defensiva sobre o DataFrame recebido."""
     df = bruto.copy().reset_index(drop=True)
     df.columns = [_normalizar_coluna(c) for c in df.columns]
+    # Evita colisões caso a planilha possua duas colunas com mesmo alias (ex.: "codigo" e "codigo_cliente")
+    df = df.loc[:, ~df.columns.duplicated(keep="first")].copy()
     for c in COLUNAS:
         if c not in df.columns:
             df[c] = None
@@ -208,7 +218,7 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
     # Limpeza inicial de espaços em branco nas colunas textuais
     brutos = {c: df[c].copy() for c in COLUNAS}
     for c in COLUNAS:
-        if c not in ("faturamento_anual", "data_contratacao"):
+        if c not in ("faturamento_anual", "data_contratacao", "servicos_contratados"):
             df[c] = _aplicar(df[c], limpar_texto)
 
     # Padronização de segmentos, códigos, nomes, níveis, UF e lista de serviços
@@ -222,7 +232,7 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
     df["consultor"] = _aplicar(df["consultor"], titulo)
     df["nivel_cliente"] = _aplicar(df["nivel_cliente"], lambda x: x.upper() if x else x)
     df["cidade"] = _aplicar(df["cidade"], titulo)
-    df["uf"] = _aplicar(df["uf"], lambda x: x.upper() if x and len(x) == 2 and x.isalpha() else None)
+    df["uf"] = _aplicar(df["uf"], lambda x: x.upper() if x and re.fullmatch(r"[A-Za-z]{2}", x) else None)
     df["servicos"] = _aplicar(df["servicos_contratados"], padronizar_servicos)
 
     # Conversão de faturamento para float e data de contratação para date
@@ -231,6 +241,7 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
 
     # Validação defensiva para garantir que apenas registros íntegros sigam para a análise
     motivos: list[list[str]] = [[] for _ in range(len(df))]
+    codigos_vistos: set[str] = set()
     for i, row in df.iterrows():
         for c in OBRIGATORIAS:
             vazio = (not row["servicos"]) if c == "servicos_contratados" else _vazio(row[c])
@@ -240,19 +251,29 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
             motivos[i].append(f"segmento: '{row['segmento_original']}' não reconhecido")
         if not _vazio(row["nivel_cliente"]) and row["nivel_cliente"] not in NIVEIS:
             motivos[i].append(f"nivel_cliente: '{row['nivel_cliente']}' fora de A/B/C")
-        if not _vazio(row["faturamento_anual"]) and row["faturamento_anual"] <= 0:
-            motivos[i].append("faturamento_anual: deve ser maior do que zero")
-    duplicado = df["codigo_cliente"].notna() & df["codigo_cliente"].duplicated(keep="first")
-    for i in df.index[duplicado]:
-        motivos[i].append("codigo_cliente: duplicado")
+        if not _vazio(row["faturamento_anual"]):
+            if row["faturamento_anual"] <= 0:
+                motivos[i].append("faturamento_anual: deve ser maior do que zero")
+            elif row["faturamento_anual"] >= 1e12:
+                motivos[i].append("faturamento_anual: valor acima do permitido")
+        if not motivos[i] and not _vazio(row["codigo_cliente"]):
+            chave_codigo = str(row["codigo_cliente"])[:60]
+            if chave_codigo in codigos_vistos:
+                motivos[i].append("codigo_cliente: duplicado")
+            else:
+                codigos_vistos.add(chave_codigo)
 
     recusada = pd.Series([bool(m) for m in motivos], index=df.index)
     rejeitadas = df.loc[recusada, ["linha", "codigo_cliente", "nome_cliente"]].copy()
     rejeitadas["motivo"] = [" | ".join(motivos[i]) for i in df.index[recusada]]
 
-    # Contabiliza quantas células precisaram ser padronizadas para o relatório de qualidade
+    validas_df = df[~recusada]
+
+    # Contabiliza apenas células válidas padronizadas para o relatório de qualidade
     def mudou(coluna: str, original: pd.Series) -> int:
-        pares = zip(original, df[coluna])
+        if validas_df.empty:
+            return 0
+        pares = zip(original.loc[validas_df.index], validas_df[coluna])
         return sum(1 for a, b in pares if not _vazio(a) and str(a) != ("" if _vazio(b) else str(b)))
 
     padronizacoes = {
@@ -260,8 +281,6 @@ def tratar(bruto: pd.DataFrame) -> ResultadoTransformacao:
         "consultor": mudou("consultor", brutos["consultor"]),
         "nivel_cliente": mudou("nivel_cliente", brutos["nivel_cliente"]),
     }
-
-    validas_df = df[~recusada]
     if not validas_df.empty:
         contagem = (
             validas_df[["segmento_original", "segmento"]]

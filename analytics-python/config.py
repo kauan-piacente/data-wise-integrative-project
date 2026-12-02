@@ -14,19 +14,24 @@ def database_url() -> URL:
     Aceita DATABASE_URL (formato padrão de provedores em nuvem) ou as variáveis separadas DB_*.
     """
     raw_url = os.getenv("DATABASE_URL", "").strip()
+    sslmode = os.getenv("DB_SSLMODE", "").strip()
     if raw_url:
         if raw_url.startswith("postgres://"):
             raw_url = "postgresql+psycopg://" + raw_url[len("postgres://"):]
         elif raw_url.startswith("postgresql://"):
             raw_url = "postgresql+psycopg://" + raw_url[len("postgresql://"):]
-        return make_url(raw_url)
+        url = make_url(raw_url)
+        if sslmode and "sslmode" not in url.query:
+            url = url.update_query_dict({"sslmode": sslmode})
+        return url
 
+    porta = int(os.getenv("DB_PORT") or "5432")
     return URL.create(
         "postgresql+psycopg",
-        username=os.getenv("DB_USER", "cti"),
-        password=os.getenv("DB_PASSWORD", "cti123"),
+        username=os.getenv("DB_USER", "postgres"),
+        password=os.getenv("DB_PASSWORD", ""),
         host=os.getenv("DB_HOST", "localhost"),
-        port=int(os.getenv("DB_PORT", "5432")),
+        port=porta,
         database=os.getenv("DB_NAME", "data-wize"),
-        query={"sslmode": os.getenv("DB_SSLMODE", "prefer")},
+        query={"sslmode": sslmode or "prefer"},
     )

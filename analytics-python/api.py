@@ -2,19 +2,18 @@
 
 Recebe as linhas validadas pelo backend Java, executa a limpeza e a análise estatística
 e grava os resultados no PostgreSQL.
-Como iniciar localmente:
-    uvicorn api:app --reload --port 8000
-Documentação interativa:
-    http://localhost:8000/docs
 """
+from contextlib import asynccontextmanager
+import hmac
 import logging
 import os
-from typing import Any
+import threading
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 import pandas as pd
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import config  # noqa: F401 - carrega as variáveis definidas no .env
 from analise import calcular
@@ -23,7 +22,41 @@ from main import processar_lote
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("analytics")
-app = FastAPI(title="CTI Insights — ETL em Python", version="1.0.0")
+
+_is_prod = os.getenv("APP_ENV", "").strip().lower() == "production"
+_engine = None
+_engine_lock = threading.Lock()
+
+
+def _engine_azure():
+    """Inicializa a conexão com o banco de forma thread-safe e reutiliza nas chamadas seguintes."""
+    global _engine
+    if _engine is None:
+        with _engine_lock:
+            if _engine is None:
+                import banco
+                _engine = banco.criar_engine()
+    return _engine
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    global _engine
+    with _engine_lock:
+        if _engine is not None:
+            _engine.dispose()
+            _engine = None
+
+
+app = FastAPI(
+    title="DataWise — Analytics",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
+)
 
 
 def _origens_cors() -> list[str]:
@@ -40,36 +73,27 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _permite_wildcard else _cors_origins,
     allow_credentials=not _permite_wildcard,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-ETL-Key"],
 )
-
-_engine = None
 
 
 class Pedido(BaseModel):
     """Estrutura do JSON enviado pelo backend ao acionar o endpoint /etl."""
-    arquivoNome: str = "planilha"
-    recebidas: int
-    invalidas: int = 0
-    comAviso: int = 0
-    linhas: list[dict[str, Any]]
-
-
-def _engine_azure():
-    """Inicializa a conexão com o banco apenas na primeira chamada e reutiliza nas seguintes."""
-    global _engine
-    if _engine is None:
-        import banco
-        _engine = banco.criar_engine()
-    return _engine
+    arquivoNome: str = Field(default="planilha", min_length=1, max_length=255)
+    recebidas: int = Field(ge=1, le=50000)
+    invalidas: int = Field(default=0, ge=0, le=50000)
+    comAviso: int = Field(default=0, ge=0, le=50000)
+    linhas: list[dict[str, Any]] = Field(min_length=1, max_length=5000)
 
 
 def _validar_chave(x_etl_key: str | None) -> None:
-    """Confere o cabeçalho X-ETL-Key quando a variável ETL_API_KEY estiver configurada no ambiente."""
+    """Confere o cabeçalho X-ETL-Key em tempo constante (fail-closed em produção)."""
     chave = os.getenv("ETL_API_KEY", "").strip()
-    if chave and x_etl_key != chave:
-        raise HTTPException(status_code=401, detail="Chave do ETL inválida.")
+    if _is_prod and not chave:
+        raise HTTPException(status_code=503, detail="Serviço sem chave de autenticação configurada.")
+    if chave and not hmac.compare_digest(x_etl_key or "", chave):
+        raise HTTPException(status_code=401, detail="Chave de autenticação inválida.")
 
 
 @app.get("/saude")
@@ -80,17 +104,18 @@ def saude() -> dict:
 
 @app.post("/etl")
 def etl(pedido: Pedido, x_etl_key: str | None = Header(default=None)) -> dict:
-    """Recebe o lote de clientes, executa o pipeline ETL completo e grava no banco."""
+    """Recebe o lote de clientes, executa o pipeline completo e grava no banco."""
     _validar_chave(x_etl_key)
-    if not pedido.linhas:
-        raise HTTPException(status_code=422, detail="Nenhuma linha válida foi enviada.")
     try:
         lote_id, payload = processar_lote(
             _engine_azure(), pedido.arquivoNome, pedido.linhas,
             pedido.recebidas, pedido.invalidas, pedido.comAviso,
         )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Falha no ETL: {e}")
+        log.exception("Erro interno ao processar lote")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a planilha.") from e
     return {"ok": True, "loteId": lote_id, "estatisticas": payload}
 
 
@@ -135,11 +160,12 @@ def excluir_lote(lote_id: int, x_etl_key: str | None = Header(default=None)) -> 
 
 
 @app.post("/testar")
-def testar(linhas: list[dict[str, Any]], x_etl_key: str | None = Header(default=None)) -> dict:
+def testar(
+    linhas: Annotated[list[dict[str, Any]], Body(min_length=1, max_length=5000)],
+    x_etl_key: str | None = Header(default=None),
+) -> dict:
     """Executa a limpeza e o cálculo estatístico em memória, sem gravar nada no banco."""
     _validar_chave(x_etl_key)
-    if not linhas:
-        raise HTTPException(status_code=422, detail="Nenhuma linha enviada para teste.")
     res = tratar(pd.DataFrame(linhas).astype(object))
     if res.tratado.empty:
         raise HTTPException(status_code=422, detail="Nenhuma linha válida após limpeza.")

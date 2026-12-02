@@ -80,12 +80,15 @@ def _agrupar(df: pd.DataFrame, coluna: str, nome: str) -> list[dict]:
 
 
 def _por_mes(df: pd.DataFrame) -> list[dict]:
-    """Calcula o volume de contratações e o faturamento mês a mês, preenchendo meses sem movimento com zero."""
+    """Calcula o volume de contratações e o faturamento mês a mês, limitando preenchimento a 120 meses."""
     if df.empty:
         return []
-    por_mes = df.groupby("mes").agg(clientes=("codigo_cliente", "count"), faturamento=("faturamento_anual", "sum"))
-    meses = pd.period_range(df["data_contratacao"].min(), df["data_contratacao"].max(), freq="M").strftime("%Y-%m")
-    por_mes = por_mes.reindex(meses, fill_value=0)
+    por_mes = df.groupby("mes").agg(clientes=("codigo_cliente", "count"), faturamento=("faturamento_anual", "sum")).sort_index()
+    d_min, d_max = df["data_contratacao"].min(), df["data_contratacao"].max()
+    span_meses = (d_max.year - d_min.year) * 12 + (d_max.month - d_min.month) + 1
+    if span_meses <= 120:
+        meses = pd.period_range(d_min, d_max, freq="M").strftime("%Y-%m")
+        por_mes = por_mes.reindex(meses, fill_value=0)
     acumulado = por_mes["clientes"].cumsum()
     return [
         {"mes": m, "clientes": int(r.clientes), "faturamento": num(r.faturamento), "acumulado": int(acumulado[m])}
@@ -117,13 +120,21 @@ def _correlacao(df: pd.DataFrame) -> dict:
         return base
     r, p = sp.pearsonr(x, y)
     rho, p_rho = sp.spearmanr(x, y)
-    forca = "forte" if abs(r) >= 0.7 else "moderada" if abs(r) >= 0.4 else "fraca"
+    r_val = num(r, 3)
+    if r_val is None:
+        return base
+    if abs(r_val) < 0.05:
+        interpretacao = "Sem correlação linear relevante entre a quantidade de serviços e o faturamento."
+    else:
+        forca = "forte" if abs(r_val) >= 0.7 else "moderada" if abs(r_val) >= 0.4 else "fraca"
+        direcao = "positiva" if r_val > 0 else "negativa"
+        interpretacao = f"Correlação {forca} {direcao} entre a quantidade de serviços e o faturamento."
     base.update({
-        "pearson": num(r, 3),
+        "pearson": r_val,
         "p": num(p, 6),
         "spearman": num(rho, 3),
         "spearmanP": num(p_rho, 6),
-        "interpretacao": f"Correlação {forca} {'positiva' if r > 0 else 'negativa'} entre a quantidade de serviços e o faturamento.",
+        "interpretacao": interpretacao,
     })
     return base
 
@@ -163,7 +174,7 @@ def calcular(res: ResultadoTransformacao, linhas_recebidas: int) -> dict:
         "consultores": int(df["consultor"].nunique()),
         "cidadesAtendidas": int(df["cidade"].dropna().nunique()),
     }
-    top = df.sort_values("faturamento_anual", ascending=False).head(5)
+    top = df.sort_values(["faturamento_anual", "codigo_cliente"], ascending=[False, True]).head(5)
     recebidas_total = max(int(linhas_recebidas), len(df) + len(res.rejeitadas))
 
     return {
@@ -198,7 +209,12 @@ def calcular(res: ResultadoTransformacao, linhas_recebidas: int) -> dict:
             "segmentosOriginais": res.segmentos_originais,
             "avisos": res.avisos,
             "rejeitadasEtl": [
-                {"linha": int(r.linha), "codigo": r.codigo_cliente, "nome": r.nome_cliente, "motivo": r.motivo}
+                {
+                    "linha": int(r.linha) if str(r.linha).isdigit() else 0,
+                    "codigo": r.codigo_cliente,
+                    "nome": r.nome_cliente,
+                    "motivo": r.motivo,
+                }
                 for r in res.rejeitadas.itertuples()
             ],
         },

@@ -26,17 +26,21 @@ def processar_lote(engine, arquivo_nome: str, linhas: list[dict],
     import banco
     if not linhas:
         raise ValueError("O backend não enviou linhas válidas.")
-    lote_id = banco.criar_lote(engine, arquivo_nome, recebidas, invalidas, len(linhas), com_aviso)
+    total_recebidas = max(int(recebidas), len(linhas))
+    lote_id = banco.criar_lote(engine, arquivo_nome, total_recebidas, invalidas, len(linhas), com_aviso)
     try:
         bruto = pd.DataFrame(linhas).astype(object)
         res = tratar(bruto)
-        payload = calcular(res, recebidas)
-        banco.gravar_resultado(engine, lote_id, res.tratado, payload, len(res.rejeitadas))
+        payload = calcular(res, total_recebidas)
+        banco.gravar_resultado(engine, lote_id, res.tratado, payload, len(res.rejeitadas), total_recebidas)
         log.info("Lote %s processado.", lote_id)
         return lote_id, payload
-    except Exception as e:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         log.exception("Falha no lote %s", lote_id)
-        banco.marcar_erro(engine, lote_id, f"Falha no ETL: {e}")
+        try:
+            banco.marcar_erro(engine, lote_id, "Erro interno ao processar a planilha.")
+        except Exception:  # noqa: BLE001
+            log.exception("Não foi possível atualizar status de erro para o lote %s", lote_id)
         raise
 
 
@@ -53,7 +57,7 @@ def _carregar_arquivo(caminho: Path) -> list[dict]:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     padrao = Path(__file__).resolve().parent / "amostras" / "clientes.json"
     parser = argparse.ArgumentParser(description="Executa o pipeline ETL de clientes CTI Insights.")
     parser.add_argument("arquivo", nargs="?", default=str(padrao), help="Caminho para JSON, CSV ou XLSX (padrão: amostras/clientes.json)")
@@ -74,8 +78,8 @@ if __name__ == "__main__":
     print(f"Segmento principal: {r['segmentoMaisFrequente']} | Serviço mais contratado: {r['servicoMaisContratado']}")
     print("-" * 72)
     print("Insights gerados:")
-    for frase in payload["insights"]:
-        print(f"  • {frase}")
+    for item in payload["insights"]:
+        print(f"  • [{item['titulo']}] {item['texto']}")
     if not res.rejeitadas.empty:
         print("-" * 72)
         print("Linhas recusadas na limpeza:")
