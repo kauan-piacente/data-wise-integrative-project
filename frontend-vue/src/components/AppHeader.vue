@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import router from '../router'
 import { useAuthStore } from '../store/authStore'
@@ -10,14 +10,20 @@ const route = useRoute()
 const menuAberto = ref(false)
 const confirmarSaida = ref(false)
 
-// Itens da navegação da área logada
-const links = [
-  { to: '/dashboard', rotulo: 'Dashboard' },
-  { to: '/uploads', rotulo: 'Upload' },
-  { to: '/historico', rotulo: 'Histórico' },
-  { to: '/insights', rotulo: 'Insights' },
-  { to: '/perfil', rotulo: 'Perfil' },
-]
+// Itens da navegação da área logada (exibe Usuários apenas para ADMIN)
+const links = computed(() => {
+  const base = [
+    { to: '/dashboard', rotulo: 'Dashboard' },
+    { to: '/uploads', rotulo: 'Upload' },
+    { to: '/historico', rotulo: 'Histórico' },
+    { to: '/insights', rotulo: 'Insights' },
+    { to: '/perfil', rotulo: 'Perfil' },
+  ]
+  if (auth.isAdmin) {
+    base.push({ to: '/admin/usuarios', rotulo: 'Usuários' })
+  }
+  return base
+})
 
 // Fecha o menu mobile ao trocar de página
 watch(() => route.path, () => (menuAberto.value = false))
@@ -62,8 +68,8 @@ function sair() {
         </button>
 
         <!-- Botão do menu (celular) -->
-        <button type="button" class="md:hidden p-2 bg-white rounded-full border border-gray-200/80 shadow-xs text-palette-chumbo"
-          :aria-expanded="menuAberto" aria-controls="menu-mobile" aria-label="Abrir menu" @click="menuAberto = !menuAberto">
+        <button type="button" class="md:hidden p-2 bg-white rounded-full border border-gray-200/80 shadow-xs text-palette-chumbo cursor-pointer"
+          :aria-expanded="menuAberto" aria-controls="menu-mobile" :aria-label="menuAberto ? 'Fechar menu' : 'Abrir menu'" @click="menuAberto = !menuAberto">
           <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path v-if="!menuAberto" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16" />
             <path v-else stroke-linecap="round" d="M6 6l12 12M18 6L6 18" />

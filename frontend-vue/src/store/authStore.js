@@ -1,24 +1,43 @@
 import { defineStore } from "pinia"
+import { API_URL, ETL_API_URL, MODO_SEM_BACKEND } from "../config/env"
+import { useUploadStore } from "./uploadStore"
 
-// URL base da API do backend Java (garante o sufixo /api mesmo se omitido em VITE_API_URL)
-const rawApiUrl = (import.meta.env.VITE_API_URL || "http://localhost:8080/api").trim().replace(/\/+$/, "")
-export const API_URL = rawApiUrl.endsWith("/api") ? rawApiUrl : `${rawApiUrl}/api`
-// URL base da API Python (usada como fallback apenas quando configurada ou em desenvolvimento local)
-export const ETL_API_URL = (import.meta.env.VITE_ETL_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "")).replace(/\/+$/, "")
+export { API_URL, ETL_API_URL, MODO_SEM_BACKEND }
 
-// Modo offline explícito para testes sem backend (desativado por padrão por segurança em produção)
-export const MODO_SEM_BACKEND = import.meta.env.VITE_MODO_SEM_BACKEND === "true"
+function lerUsuarioSalvo() {
+    try {
+        return JSON.parse(localStorage.getItem("usuario") || "null")
+    } catch {
+        localStorage.removeItem("usuario")
+        return null
+    }
+}
+
+function tokenExpirado(token) {
+    if (!token) return true
+    if (token === "token-local") return !MODO_SEM_BACKEND
+    const partes = String(token).split(".")
+    if (partes.length !== 3) return false
+    try {
+        const base64 = partes[1].replace(/-/g, "+").replace(/_/g, "/")
+        const payload = JSON.parse(atob(base64))
+        return typeof payload.exp === "number" && payload.exp * 1000 <= Date.now()
+    } catch {
+        return false
+    }
+}
 
 export const useAuthStore = defineStore("auth", {
     state: () => ({
         token: localStorage.getItem("token") || null,
-        usuario: JSON.parse(localStorage.getItem("usuario") || "null"),
+        usuario: lerUsuarioSalvo(),
         carregando: false,
         erro: "",
     }),
 
     getters: {
-        estaAutenticado: (state) => !!state.token,
+        estaAutenticado: (state) => !!state.token && !tokenExpirado(state.token),
+        isAdmin: (state) => state.usuario?.perfil === "ADMIN",
     },
 
     actions: {
@@ -62,10 +81,10 @@ export const useAuthStore = defineStore("auth", {
                 localStorage.setItem("usuario", JSON.stringify(this.usuario))
                 return true
             } catch {
-                // Se o backend Java estiver desligado e MODO_SEM_BACKEND estiver ativo, permite login local
+                // Se o backend Java estiver desligado e MODO_SEM_BACKEND estiver ativo em DEV, permite login local
                 if (MODO_SEM_BACKEND) {
                     this.token = "token-local"
-                    this.usuario = { nome: email.split("@")[0], email }
+                    this.usuario = { nome: email.split("@")[0], email, perfil: "USER" }
                     localStorage.setItem("token", this.token)
                     localStorage.setItem("usuario", JSON.stringify(this.usuario))
                     return true
@@ -211,7 +230,11 @@ export const useAuthStore = defineStore("auth", {
                     this.erro = dados.erro || dados.mensagem || "Não foi possível solicitar a recuperação de senha."
                     return { ok: false }
                 }
-                return { ok: true, mensagem: dados.mensagem, codigoTeste: dados.codigoTeste || null }
+                return {
+                    ok: true,
+                    mensagem: dados.mensagem,
+                    codigoTeste: import.meta.env.DEV ? (dados.codigoTeste || null) : null,
+                }
             } catch {
                 this.erro = "Não foi possível conectar ao servidor."
                 return { ok: false }
@@ -246,11 +269,60 @@ export const useAuthStore = defineStore("auth", {
             }
         },
 
+        // Lista usuários para aprovação administrativa (GET /api/admin/usuarios)
+        async listarUsuarios(status = "") {
+            const query = status ? `?status=${encodeURIComponent(status)}` : ""
+            try {
+                const resposta = await fetch(`${API_URL}/admin/usuarios${query}`, {
+                    headers: { Authorization: `Bearer ${this.token}` },
+                })
+                if (resposta.status === 401) {
+                    return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente." }
+                }
+                if (resposta.status === 403) {
+                    return { ok: false, erro: "Acesso restrito a administradores." }
+                }
+                if (!resposta.ok) {
+                    return { ok: false, erro: "Não foi possível carregar a lista de usuários." }
+                }
+                const dados = await resposta.json()
+                return { ok: true, usuarios: Array.isArray(dados) ? dados : [] }
+            } catch {
+                return { ok: false, erro: "Não foi possível conectar ao servidor." }
+            }
+        },
+
+        // Altera status de um usuário (APROVADO / BLOQUEADO) via PATCH /api/admin/usuarios/{id}/status
+        async alterarStatusUsuario(id, status) {
+            try {
+                const resposta = await fetch(`${API_URL}/admin/usuarios/${id}/status`, {
+                    method: "PATCH",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${this.token}`,
+                    },
+                    body: JSON.stringify({ status }),
+                })
+                const dados = await resposta.json().catch(() => ({}))
+                if (resposta.status === 401) {
+                    return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente." }
+                }
+                if (!resposta.ok) {
+                    return { ok: false, erro: dados.mensagem || dados.erro || "Não foi possível alterar o status do usuário." }
+                }
+                return { ok: true, usuario: dados }
+            } catch {
+                return { ok: false, erro: "Não foi possível conectar ao servidor." }
+            }
+        },
+
         logout() {
             this.token = null
             this.usuario = null
+            this.erro = ""
             localStorage.removeItem("token")
             localStorage.removeItem("usuario")
+            useUploadStore().resetarEstado()
         },
     },
 })
