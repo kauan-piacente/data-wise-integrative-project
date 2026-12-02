@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue'
 
 const props = defineProps({
   aberto: { type: Boolean, default: false },
@@ -12,15 +12,52 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['confirmar', 'cancelar'])
+const tituloId = useId()
+const dialogRef = ref(null)
+const cancelarBtn = ref(null)
+let focoAnterior = null
+
+watch(() => props.aberto, async (aberto) => {
+  if (aberto) {
+    focoAnterior = document.activeElement
+    document.body.style.overflow = 'hidden'
+    await nextTick()
+    cancelarBtn.value?.focus()
+  } else {
+    document.body.style.overflow = ''
+    if (focoAnterior && typeof focoAnterior.focus === 'function') {
+      focoAnterior.focus()
+    }
+    focoAnterior = null
+  }
+})
 
 function aoTeclar(e) {
-  if (e.key === 'Escape' && props.aberto && !props.carregando) {
+  if (!props.aberto) return
+  if (e.key === 'Escape' && !props.carregando) {
     emit('cancelar')
+    return
+  }
+  if (e.key === 'Tab' && dialogRef.value) {
+    const focaveis = dialogRef.value.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])')
+    if (!focaveis.length) return
+    const primeiro = focaveis[0]
+    const ultimo = focaveis[focaveis.length - 1]
+    if (e.shiftKey && document.activeElement === primeiro) {
+      e.preventDefault()
+      ultimo.focus()
+    } else if (!e.shiftKey && document.activeElement === ultimo) {
+      e.preventDefault()
+      primeiro.focus()
+    }
   }
 }
 
 onMounted(() => window.addEventListener('keydown', aoTeclar))
-onUnmounted(() => window.removeEventListener('keydown', aoTeclar))
+onUnmounted(() => {
+  window.removeEventListener('keydown', aoTeclar)
+  document.body.style.overflow = ''
+})
 </script>
 
 <template>
@@ -34,9 +71,9 @@ onUnmounted(() => window.removeEventListener('keydown', aoTeclar))
       leave-to-class="opacity-0"
     >
       <div v-if="aberto" class="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/35 backdrop-blur-[2px]"
-        role="dialog" aria-modal="true" :aria-labelledby="'modal-titulo'"
+        role="dialog" aria-modal="true" :aria-labelledby="tituloId"
         @click.self="!carregando && emit('cancelar')">
-        <div class="w-full max-w-md bg-white rounded-2xl border border-gray-200 shadow-xl p-6">
+        <div ref="dialogRef" class="w-full max-w-md bg-white rounded-2xl border border-gray-200 shadow-xl p-6">
           <div class="flex items-start gap-3.5">
             <div class="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
               :class="variante === 'danger' ? 'bg-red-50 text-red-600' : 'bg-palette-mid-green/15 text-[#3f5f5a]'">
@@ -48,13 +85,13 @@ onUnmounted(() => window.removeEventListener('keydown', aoTeclar))
               </svg>
             </div>
             <div class="min-w-0 flex-1">
-              <h2 id="modal-titulo" class="text-base font-bold text-palette-chumbo">{{ titulo }}</h2>
+              <h2 :id="tituloId" class="text-base font-bold text-palette-chumbo">{{ titulo }}</h2>
               <p class="text-sm font-light text-gray-600 mt-1 leading-relaxed">{{ mensagem }}</p>
             </div>
           </div>
 
           <div class="flex items-center justify-end gap-2.5 mt-6">
-            <button type="button" :disabled="carregando" @click="emit('cancelar')"
+            <button ref="cancelarBtn" type="button" :disabled="carregando" @click="emit('cancelar')"
               class="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 transition-colors disabled:opacity-50 cursor-pointer">
               {{ textoCancelar }}
             </button>

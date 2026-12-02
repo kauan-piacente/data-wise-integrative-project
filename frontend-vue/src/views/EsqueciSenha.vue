@@ -1,9 +1,17 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import router from '../router'
 import { useAuthStore } from '../store/authStore'
 
 const auth = useAuthStore()
+const isDev = import.meta.env.DEV
+let timerRedirecionar = null
+
+onMounted(() => { auth.erro = '' })
+onUnmounted(() => {
+  auth.erro = ''
+  if (timerRedirecionar) clearTimeout(timerRedirecionar)
+})
 
 // Etapas: 1 = informar e-mail | 2 = código + nova senha | 3 = concluído
 const etapa = ref(1)
@@ -20,8 +28,9 @@ const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 const forcaSenha = computed(() => {
   const s = novaSenha.value
-  let pontos = 0
-  if (s.length >= 8) pontos++
+  if (!s) return 0
+  if (s.length < 8) return 1
+  let pontos = 1
   if (/[A-Z]/.test(s) && /[a-z]/.test(s)) pontos++
   if (/\d/.test(s)) pontos++
   if (/[^A-Za-z0-9]/.test(s)) pontos++
@@ -67,7 +76,7 @@ async function redefinir() {
   const res = await auth.redefinirSenha(email.value, codigo.value.trim(), novaSenha.value)
   if (res.ok) {
     etapa.value = 3
-    setTimeout(() => router.push('/login'), 2500)
+    timerRedirecionar = setTimeout(() => router.push('/login'), 2500)
   }
 }
 </script>
@@ -97,8 +106,8 @@ async function redefinir() {
       </div>
 
       <!-- Corpo branco com curva -->
-      <div class="bg-white rounded-tl-[90px] px-10 pt-8 pb-10">
-        <h1 class="text-center text-2xl font-extrabold text-black mb-2">RECUPERAR SENHA</h1>
+      <div class="bg-white rounded-tl-[90px] px-6 sm:px-10 pt-8 pb-10">
+        <h1 class="text-center text-2xl sm:text-3xl font-extrabold text-black mb-2">RECUPERAR SENHA</h1>
 
         <!-- Etapa 1: Solicitar código -->
         <form v-if="etapa === 1" @submit.prevent="enviarCodigo" novalidate class="flex flex-col">
@@ -132,7 +141,7 @@ async function redefinir() {
           <p class="text-center text-xs font-light text-gray-500 mb-5">{{ avisoEnvio }}</p>
 
           <!-- Auxílio exibido apenas quando o ambiente local habilita código de teste -->
-          <div v-if="codigoTeste" class="mb-5 px-3 py-2 rounded-lg bg-palette-mid-green/15 border border-palette-mid-green/40 text-center">
+          <div v-if="isDev && codigoTeste" class="mb-5 px-3 py-2 rounded-lg bg-palette-mid-green/15 border border-palette-mid-green/40 text-center">
             <p class="text-[11px] text-[#3f5f5a]">Código de verificação (ambiente local):</p>
             <p class="text-lg font-extrabold tracking-[0.25em] text-palette-chumbo">{{ codigoTeste }}</p>
           </div>

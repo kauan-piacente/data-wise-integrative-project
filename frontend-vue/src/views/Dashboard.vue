@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import router from '../router'
 import AppHeader from '../components/AppHeader.vue'
 import BaseChart from '../components/BaseChart.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
@@ -14,10 +15,18 @@ const carregando = ref(false)
 onMounted(async () => {
   if (!store.estatisticasAtivas) {
     carregando.value = true
-    await store.carregarUltimoLote()
-    carregando.value = false
+    try {
+      await store.carregarUltimoLote()
+    } finally {
+      carregando.value = false
+    }
   }
 })
+
+function irParaLogin() {
+  auth.logout()
+  router.push('/login')
+}
 
 const primeiroNome = computed(() => (auth.usuario?.nome || '').split(' ')[0])
 const est = computed(() => store.estatisticasAtivas)
@@ -29,15 +38,17 @@ const CORES_NIVEL = { A: '#3f5f5a', B: '#82bfa0', C: '#efe8b2' }
 
 const nivelA = computed(() => est.value?.porNivel?.find((n) => n.nivel === 'A'))
 
+const pctTxt = (v) => `${Number(v ?? 0).toFixed(1).replace('.', ',')}%`
+const clientesTxt = (n) => `${Number(n || 0).toLocaleString('pt-BR')} ${n === 1 ? 'cliente' : 'clientes'}`
+
 const cards = computed(() => [
-  { rotulo: 'Clientes válidos', valor: r.value.totalClientes ?? 0, sub: `${r.value.cidadesAtendidas ?? 0} cidades • ${r.value.consultores ?? 0} consultores` },
+  { rotulo: 'Clientes válidos', valor: Number(r.value.totalClientes ?? 0).toLocaleString('pt-BR'), sub: `${Number(r.value.cidadesAtendidas ?? 0).toLocaleString('pt-BR')} ${r.value.cidadesAtendidas === 1 ? 'cidade' : 'cidades'} · ${Number(r.value.consultores ?? 0).toLocaleString('pt-BR')} ${r.value.consultores === 1 ? 'consultor' : 'consultores'}` },
   { rotulo: 'Faturamento anual da carteira', valor: formatarMoedaCompacta(r.value.faturamentoTotal), titulo: formatarMoeda(r.value.faturamentoTotal), sub: `Ticket médio: ${formatarMoeda(r.value.media)}` },
   { rotulo: 'Mediana de faturamento', valor: formatarMoedaCompacta(r.value.mediana), titulo: formatarMoeda(r.value.mediana), sub: r.value.media && r.value.mediana ? (r.value.media > r.value.mediana * 1.15 ? 'Média acima da mediana: poucos clientes grandes puxam a média' : 'Faturamento distribuído de forma equilibrada') : '' },
-  { rotulo: 'Clientes nível A', valor: nivelA.value?.clientes ?? 0, sub: nivelA.value?.percentualFaturamento != null ? `${nivelA.value.percentual}% da base • ${nivelA.value.percentualFaturamento}% da receita` : `${nivelA.value?.percentual ?? 0}% da base` },
+  { rotulo: 'Clientes nível A', valor: Number(nivelA.value?.clientes ?? 0).toLocaleString('pt-BR'), sub: nivelA.value?.percentualFaturamento != null ? `${pctTxt(nivelA.value.percentual)} da base · ${pctTxt(nivelA.value.percentualFaturamento)} da receita` : `${pctTxt(nivelA.value?.percentual)} da base` },
 ])
 
 const moedaTick = { callback: (v) => formatarMoedaCompacta(v) }
-const tooltipMoeda = { callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${formatarMoeda(ctx.parsed.x ?? ctx.parsed.y ?? ctx.parsed)}` } }
 
 // 1) Níveis: alterna entre quantidade de clientes e participação na receita
 const metricaNivel = ref('clientes')
@@ -55,21 +66,24 @@ const graficoNivel = computed(() => {
     }],
   }
 })
-const opcoesNivel = computed(() => ({
-  cutout: '62%',
-  plugins: {
-    legend: { position: 'bottom' },
-    tooltip: {
-      callbacks: {
-        label: (ctx) => {
-          const total = ctx.dataset.data.reduce((a, b) => a + b, 0) || 1
-          const p = ((ctx.parsed / total) * 100).toFixed(1).replace('.', ',')
-          return metricaNivel.value === 'faturamento' ? ` ${formatarMoeda(ctx.parsed)} (${p}%)` : ` ${ctx.parsed} clientes (${p}%)`
+const opcoesNivel = computed(() => {
+  const usarFat = metricaNivel.value === 'faturamento' && temFatNivel.value
+  return {
+    cutout: '62%',
+    plugins: {
+      legend: { position: 'bottom' },
+      tooltip: {
+        callbacks: {
+          label: (ctx) => {
+            const total = ctx.dataset.data.reduce((a, b) => a + b, 0) || 1
+            const p = ((ctx.parsed / total) * 100).toFixed(1).replace('.', ',')
+            return usarFat ? ` ${formatarMoeda(ctx.parsed)} (${p}%)` : ` ${clientesTxt(ctx.parsed)} (${p}%)`
+          },
         },
       },
     },
-  },
-}))
+  }
+})
 
 // 2) Segmentos: faturamento total por segmento (barra horizontal ordenada)
 const graficoSegmento = computed(() => {
@@ -83,7 +97,7 @@ const opcoesSegmento = {
   indexAxis: 'y',
   plugins: {
     legend: { display: false },
-    tooltip: { callbacks: { label: (ctx) => ` ${formatarMoeda(ctx.parsed.x)} • ${ctx.dataset.clientes[ctx.dataIndex]} cliente(s)` } },
+    tooltip: { callbacks: { label: (ctx) => ` ${formatarMoeda(ctx.parsed.x)} · ${clientesTxt(ctx.dataset.clientes[ctx.dataIndex])}` } },
   },
   scales: { x: { ticks: moedaTick, grid: { color: '#f1f5f9' } }, y: { grid: { display: false } } },
 }
@@ -123,7 +137,7 @@ const opcoesServico = {
     legend: { display: false },
     tooltip: {
       callbacks: {
-        label: (ctx) => ` ${ctx.parsed.x}% (${ctx.dataset.contratos[ctx.dataIndex]} clientes)`,
+        label: (ctx) => ` ${String(ctx.parsed.x).replace('.', ',')}% (${clientesTxt(ctx.dataset.contratos[ctx.dataIndex])})`,
         afterLabel: (ctx) => ctx.dataset.ticket[ctx.dataIndex] != null ? ` Ticket médio: ${formatarMoeda(ctx.dataset.ticket[ctx.dataIndex])}` : '',
       },
     },
@@ -168,7 +182,7 @@ const opcoesCidade = {
 }
 
 const topClientes = computed(() => est.value?.topClientes || [])
-const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
+const alturaBarras = (n) => `${Math.min(480, Math.max(200, n * 42 + 40))}px`
 </script>
 
 <template>
@@ -186,6 +200,15 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
         <RouterLink to="/historico" class="text-sm font-medium text-gray-700 bg-white border border-gray-200 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors">Histórico</RouterLink>
         <RouterLink to="/insights" class="text-sm font-semibold text-white bg-palette-mid-green px-4 py-2 rounded-lg hover:bg-[#6ba88a] transition-colors">Ver Insights →</RouterLink>
       </div>
+    </div>
+
+    <div v-if="store.sessaoExpirada"
+      class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm">
+      <span>Sua sessão expirou. Faça login novamente para atualizar os dados da sua conta.</span>
+      <button type="button" @click="irParaLogin"
+        class="self-start sm:self-auto bg-amber-600 text-white font-semibold px-4 py-1.5 rounded-lg hover:bg-amber-700 transition-colors cursor-pointer shrink-0">
+        Fazer login novamente
+      </button>
     </div>
 
     <LoadingSkeleton v-if="carregando" variant="dashboard" />
@@ -217,66 +240,66 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
         <div class="card p-5 sm:p-6 lg:col-span-2">
           <div class="flex items-start justify-between gap-3 mb-1">
             <div>
-              <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Clientes por nível</h2>
-              <p class="text-xs text-palette-gray">Classificação A, B e C da carteira</p>
+              <h2 class="section-title">Clientes por nível</h2>
+              <p class="section-subtitle">Classificação A, B e C da carteira</p>
             </div>
             <div v-if="temFatNivel" class="flex text-xs bg-gray-100 rounded-full p-0.5 shrink-0">
               <button v-for="m in [['clientes', 'Qtd'], ['faturamento', 'Receita']]" :key="m[0]" type="button" @click="metricaNivel = m[0]"
-                class="px-3 py-1 rounded-full font-semibold transition" :class="metricaNivel === m[0] ? 'bg-white shadow text-palette-chumbo' : 'text-palette-gray'">{{ m[1] }}</button>
+                class="px-3 py-1 rounded-full font-semibold transition cursor-pointer" :class="metricaNivel === m[0] ? 'bg-white shadow text-palette-chumbo' : 'text-gray-600'">{{ m[1] }}</button>
             </div>
           </div>
           <BaseChart type="doughnut" :data="graficoNivel" :options="opcoesNivel" height="260px" aria-label="Gráfico de rosca de clientes por nível" />
         </div>
 
         <div class="card p-5 sm:p-6 lg:col-span-3">
-          <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Evolução da carteira</h2>
-          <p class="text-xs text-palette-gray mb-3">Novos clientes por mês de contratação e crescimento acumulado da base</p>
+          <h2 class="section-title">Evolução da carteira</h2>
+          <p class="section-subtitle mb-3">Novos clientes por mês de contratação e crescimento acumulado da base</p>
           <BaseChart v-if="est.porMes?.length" type="bar" :data="graficoMes" :options="opcoesMes" height="260px" aria-label="Gráfico de contratações por mês" />
-          <p v-else class="text-sm text-palette-gray py-16 text-center">Sem datas de contratação válidas para montar a série mensal.</p>
+          <p v-else class="text-sm font-light text-gray-500 py-16 text-center">Sem datas de contratação válidas para montar a série mensal.</p>
         </div>
       </section>
 
       <section class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
         <div v-if="est.porSegmento?.length" class="card p-5 sm:p-6">
-          <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Faturamento por segmento</h2>
-          <p class="text-xs text-palette-gray mb-3">Quais setores concentram a receita anual</p>
+          <h2 class="section-title">Faturamento por segmento</h2>
+          <p class="section-subtitle mb-3">Quais setores concentram a receita anual</p>
           <BaseChart type="bar" :data="graficoSegmento" :options="opcoesSegmento" :height="alturaBarras(est.porSegmento.length)" aria-label="Gráfico de faturamento por segmento" />
         </div>
         <div v-if="est.porServico?.length" class="card p-5 sm:p-6">
-          <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Adesão aos serviços</h2>
-          <p class="text-xs text-palette-gray mb-3">Percentual de clientes que contratam cada serviço</p>
+          <h2 class="section-title">Adesão aos serviços</h2>
+          <p class="section-subtitle mb-3">Percentual de clientes que contratam cada serviço</p>
           <BaseChart type="bar" :data="graficoServico" :options="opcoesServico" :height="alturaBarras(est.porServico.length)" aria-label="Gráfico de adesão aos serviços" />
         </div>
       </section>
 
       <section class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
         <div v-if="est.porConsultor?.length" class="card p-5 sm:p-6">
-          <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Desempenho por consultor</h2>
-          <p class="text-xs text-palette-gray mb-3">Receita da carteira e número de clientes atendidos</p>
+          <h2 class="section-title">Desempenho por consultor</h2>
+          <p class="section-subtitle mb-3">Receita da carteira e número de clientes atendidos</p>
           <BaseChart type="bar" :data="graficoConsultor" :options="opcoesConsultor" height="280px" aria-label="Gráfico de desempenho por consultor" />
         </div>
         <div v-if="est.porCidade?.length" class="card p-5 sm:p-6">
-          <h2 class="text-base sm:text-lg font-bold text-palette-chumbo">Principais cidades</h2>
-          <p class="text-xs text-palette-gray mb-3">Cidades com mais clientes (até 8)</p>
+          <h2 class="section-title">Principais cidades</h2>
+          <p class="section-subtitle mb-3">Cidades com mais clientes (até 8)</p>
           <BaseChart type="bar" :data="graficoCidade" :options="opcoesCidade" height="280px" aria-label="Gráfico de clientes por cidade" />
         </div>
       </section>
 
       <section v-if="topClientes.length" class="card p-5 sm:p-6">
-        <h2 class="text-base sm:text-lg font-bold text-palette-chumbo mb-4">Top 5 clientes por faturamento anual</h2>
+        <h2 class="section-title mb-4">Top 5 clientes por faturamento anual</h2>
         <!-- Tabela em telas médias/grandes -->
         <div class="hidden md:block overflow-x-auto">
           <table class="w-full text-left text-sm">
-            <thead class="text-xs uppercase text-palette-gray border-b border-gray-200">
+            <thead class="text-xs uppercase text-gray-500 border-b border-gray-200">
               <tr><th class="py-2 pr-4">Código</th><th class="py-2 pr-4">Cliente</th><th class="py-2 pr-4">Segmento</th><th class="py-2 pr-4">Cidade</th><th class="py-2 pr-4">Nível</th><th class="py-2 text-right">Faturamento</th></tr>
             </thead>
             <tbody>
               <tr v-for="cli in topClientes" :key="cli.codigo" class="border-b border-gray-100">
                 <td class="py-2.5 pr-4 font-medium text-palette-chumbo">{{ cli.codigo }}</td>
                 <td class="py-2.5 pr-4 text-palette-chumbo">{{ cli.nome }}</td>
-                <td class="py-2.5 pr-4 text-palette-gray">{{ cli.segmento || '—' }}</td>
-                <td class="py-2.5 pr-4 text-palette-gray">{{ [cli.cidade, cli.uf].filter(Boolean).join(' / ') || '—' }}</td>
-                <td class="py-2.5 pr-4 font-bold text-palette-mid-green">{{ cli.nivel }}</td>
+                <td class="py-2.5 pr-4 text-gray-600">{{ cli.segmento || '—' }}</td>
+                <td class="py-2.5 pr-4 text-gray-600">{{ [cli.cidade, cli.uf].filter(Boolean).join(' / ') || '—' }}</td>
+                <td class="py-2.5 pr-4 font-bold text-[#3f5f5a]">{{ cli.nivel }}</td>
                 <td class="py-2.5 text-right font-semibold text-palette-chumbo">{{ formatarMoeda(cli.faturamento) }}</td>
               </tr>
             </tbody>
@@ -285,10 +308,10 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
         <!-- Lista em celulares -->
         <ul class="md:hidden divide-y divide-gray-100">
           <li v-for="(cli, i) in topClientes" :key="cli.codigo" class="py-3 flex items-center gap-3">
-            <span class="w-7 h-7 shrink-0 rounded-full bg-palette-mid-green/15 text-palette-mid-green text-sm font-bold flex items-center justify-center">{{ i + 1 }}</span>
+            <span class="w-7 h-7 shrink-0 rounded-full bg-palette-mid-green/15 text-[#3f5f5a] text-sm font-bold flex items-center justify-center">{{ i + 1 }}</span>
             <div class="min-w-0 flex-1">
               <p class="font-semibold text-sm text-palette-chumbo truncate">{{ cli.nome }}</p>
-              <p class="text-xs text-palette-gray">{{ cli.codigo }} • Nível {{ cli.nivel }} • {{ cli.segmento || '—' }}</p>
+              <p class="text-xs font-light text-gray-500">{{ cli.codigo }} · Nível {{ cli.nivel }} · {{ cli.segmento || '—' }}</p>
             </div>
             <span class="text-sm font-bold text-palette-chumbo whitespace-nowrap">{{ formatarMoedaCompacta(cli.faturamento) }}</span>
           </li>

@@ -1,5 +1,4 @@
 <script setup>
-import router from '../router'
 import Header from '../components/Header.vue'
 import Footer from '../components/Footer.vue'
 import starsIcon from '../assets/home/stars-icon.png'
@@ -8,18 +7,18 @@ import downloadIcon from '../assets/home/download-icon.png'
 
 const features = [
   {
-    title: 'Geração Automática de Gráficos',
-    description: 'Identificamos e sugerimos os melhores gráficos (coluna, pizza, dispersão) para cada conjunto de dados.',
+    title: 'Gráficos Automáticos da Carteira',
+    description: 'Visualize distribuição por nível, faturamento por segmento, adesão a serviços, consultores e evolução mensal.',
     icon: starsIcon,
   },
   {
-    title: 'Filtros & Ordenação Dinâmicos',
-    description: 'Segmente seus dados por data, região ou categoria com um clique diretamente no dashboard gerado.',
+    title: 'Histórico e Seleção de Planilhas',
+    description: 'Alterne entre diferentes planilhas importadas diretamente no painel e acompanhe a qualidade de cada envio.',
     icon: filterIcon,
   },
   {
-    title: 'Exportação em PDF/PNG',
-    description: 'Gere relatórios elegantes e prontos para apresentações em PDF de alta qualidade ou imagens PNG.',
+    title: 'Validação e Insights Estratégicos',
+    description: 'Padronize os registros na importação, identifique inconsistências no relatório e receba destaques automáticos.',
     icon: downloadIcon,
   },
 ]
@@ -32,7 +31,7 @@ const features = [
 
     <!-- Primeira Section: Hero -->
     <section
-      class="flex flex-col lg:flex-row items-center justify-between px-page py-16 lg:py-24 bg-[#f8fafc] pt-12 gap-12">
+      class="flex flex-col lg:flex-row items-center justify-between px-page py-16 lg:py-24 bg-palette-offwhite pt-12 gap-12">
 
       <!-- Coluna da Esquerda: Textos e Call to Action -->
       <div class="flex flex-col items-start w-full lg:w-[55%]">
@@ -43,7 +42,7 @@ const features = [
         <p class="text-base md:text-lg text-palette-gray font-medium max-w-lg mb-8 leading-relaxed">
           Deixe as planilhas manuais para trás. Analise padrões,
           identifique oportunidades e tome decisões inteligentes com
-          nossa solução de Data Science para sua carteira de clientes.
+          nossa solução de Análise de Dados para sua carteira de clientes.
         </p>
 
         <RouterLink to="/contact"

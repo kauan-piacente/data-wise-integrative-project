@@ -11,7 +11,7 @@ const subjects = ['Dúvida sobre o produto', 'Suporte técnico', 'Parcerias', 'O
 
 const form = reactive({ name: '', email: '', subject: '', message: '' })
 const errors = reactive({})
-const sent = ref(false)
+const avisoContato = ref('')
 
 const channels = [
   {
@@ -40,12 +40,10 @@ function validate() {
 }
 
 function handleSubmit() {
-  sent.value = false
+  avisoContato.value = ''
   if (!validate()) return
 
-  // TODO: integrar com o backend quando o endpoint de contato existir
-  sent.value = true
-  Object.assign(form, { name: '', email: '', subject: '', message: '' })
+  avisoContato.value = 'O envio automático pelo formulário ainda não está ativo. Utilize os canais diretos ao lado (LinkedIn ou GitHub) para falar conosco.'
 }
 
 const inputClass = 'w-full px-4 py-2.5 text-sm text-palette-chumbo bg-white border rounded-lg outline-none transition-colors focus:border-palette-mid-green focus:ring-2 focus:ring-palette-mid-green/30'
@@ -76,10 +74,10 @@ const inputClass = 'w-full px-4 py-2.5 text-sm text-palette-chumbo bg-white bord
 
         <!-- Canais de contato -->
         <aside aria-labelledby="channels-title"
-          class="p-6 bg-white border border-gray-200 rounded-xl">
+          class="card p-6">
           <h2 id="channels-title" class="text-base font-bold text-palette-chumbo mb-2">Outros canais</h2>
           <p class="text-sm text-palette-gray leading-relaxed mb-6">
-            Prefere falar diretamente? Me encontre também nas redes abaixo.
+            Prefere falar diretamente? Encontre-nos também nas redes abaixo.
           </p>
 
           <address class="not-italic">
@@ -101,12 +99,12 @@ const inputClass = 'w-full px-4 py-2.5 text-sm text-palette-chumbo bg-white bord
         </aside>
 
         <!-- Formulário -->
-        <section aria-labelledby="form-title" class="p-6 bg-white border border-gray-200 rounded-xl">
+        <section aria-labelledby="form-title" class="card p-6">
           <h2 id="form-title" class="text-base font-bold text-palette-chumbo mb-6">Envie uma mensagem</h2>
 
-          <p v-if="sent" role="status"
-            class="mb-6 px-4 py-3 text-sm font-medium text-[#2f6b4f] bg-[#e6f3ec] border border-palette-mid-green rounded-lg">
-            Mensagem enviada com sucesso! Em breve entraremos em contato.
+          <p v-if="avisoContato" role="status"
+            class="mb-6 px-4 py-3 text-sm font-medium text-palette-brown bg-palette-light-yellow/70 border border-palette-mid-yellow rounded-lg">
+            {{ avisoContato }}
           </p>
 
           <form novalidate class="grid grid-cols-1 md:grid-cols-2 gap-5" @submit.prevent="handleSubmit">

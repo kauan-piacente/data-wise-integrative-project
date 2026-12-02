@@ -2,15 +2,14 @@
 const currentYear = new Date().getFullYear()
 
 const productLinks = [
+  { label: 'Início', to: '/' },
   { label: 'Funcionalidades', to: { path: '/', hash: '#funcionalidades' } },
-  { label: 'Showcase', to: '/' },
-  { label: 'Atualizações', to: '/' },
+  { label: 'Acessar sistema', to: '/login' },
 ]
 
 const companyLinks = [
-  { label: 'Sobre nós', to: '/' },
-  { label: 'Segurança de Dados', to: '/' },
-  { label: 'Termos de Uso', to: '/' },
+  { label: 'Criar conta', to: '/cadastro' },
+  { label: 'Recuperar senha', to: '/esqueci-senha' },
   { label: 'Contato', to: '/contact' },
 ]
 </script>
@@ -39,7 +38,7 @@ const companyLinks = [
         <ul class="flex flex-col gap-4">
           <li v-for="link in productLinks" :key="link.label">
             <RouterLink :to="link.to"
-              class="text-sm text-palette-gray hover:text-palette-mid-green transition-colors">
+              class="text-sm text-palette-gray hover:text-[#3f5f5a] transition-colors">
               {{ link.label }}
             </RouterLink>
           </li>
@@ -52,7 +51,7 @@ const companyLinks = [
         <ul class="flex flex-col gap-4">
           <li v-for="link in companyLinks" :key="link.label">
             <RouterLink :to="link.to"
-              class="text-sm text-palette-gray hover:text-palette-mid-green transition-colors">
+              class="text-sm text-palette-gray hover:text-[#3f5f5a] transition-colors">
               {{ link.label }}
             </RouterLink>
           </li>
@@ -61,7 +60,7 @@ const companyLinks = [
 
       <!-- Redes sociais -->
       <section aria-labelledby="footer-social">
-        <h2 id="footer-social" class="text-sm font-bold text-palette-chumbo mb-5">Siga-me</h2>
+        <h2 id="footer-social" class="text-sm font-bold text-palette-chumbo mb-5">Siga-nos</h2>
         <ul class="flex gap-3">
           <li>
             <a href="https://www.linkedin.com/in/kauanmpiacente/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn"

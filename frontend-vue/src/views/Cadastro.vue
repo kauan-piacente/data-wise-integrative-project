@@ -1,6 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
-import router from '../router'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useAuthStore } from '../store/authStore'
 
 const auth = useAuthStore()
@@ -13,13 +12,17 @@ const mostrarSenha = ref(false)
 const erroValidacao = ref('')
 const sucesso = ref(false)
 
+onMounted(() => { auth.erro = '' })
+onUnmounted(() => { auth.erro = '' })
+
 const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// Força da senha (0 a 4) para a barra indicadora
+// Força da senha (0 a 4) coerente com o requisito mínimo de 8 caracteres
 const forcaSenha = computed(() => {
   const s = senha.value
-  let pontos = 0
-  if (s.length >= 8) pontos++
+  if (!s) return 0
+  if (s.length < 8) return 1
+  let pontos = 1
   if (/[A-Z]/.test(s) && /[a-z]/.test(s)) pontos++
   if (/\d/.test(s)) pontos++
   if (/[^A-Za-z0-9]/.test(s)) pontos++
@@ -28,7 +31,7 @@ const forcaSenha = computed(() => {
 const corForca = ['bg-red-400', 'bg-red-400', 'bg-palette-mid-yellow', 'bg-palette-light-green', 'bg-palette-mid-green']
 const textoForca = ['Muito fraca', 'Fraca', 'Média', 'Boa', 'Forte']
 
-const classeInput = 'w-full h-10 px-3 rounded-lg bg-palette-offwhite text-sm text-palette-chumbo shadow-[0_2px_6px_rgba(0,0,0,0.12)] outline-none focus:ring-2 focus:ring-palette-mid-green transition'
+const classeInput = 'w-full h-10 px-3 rounded-lg bg-palette-offwhite text-sm text-palette-chumbo border border-gray-200 outline-none focus:ring-2 focus:ring-palette-mid-green/60 focus:border-palette-mid-green transition'
 
 async function enviar() {
   erroValidacao.value = ''
@@ -48,7 +51,6 @@ async function enviar() {
   const ok = await auth.cadastrar(nome.value.trim(), email.value.trim().toLowerCase(), senha.value)
   if (ok) {
     sucesso.value = true
-    setTimeout(() => router.push('/login'), 2000)
   }
 }
 </script>
@@ -66,32 +68,38 @@ async function enviar() {
     </RouterLink>
 
     <!-- Card de Cadastro -->
-    <section class="w-full max-w-[420px] rounded-[40px] bg-palette-chumbo overflow-hidden shadow-[0_10px_30px_rgba(38,53,31,0.18)]">
+    <section class="w-full max-w-[420px] rounded-[40px] bg-palette-chumbo overflow-hidden shadow-[0_10px_30px_rgba(38,53,31,0.14)]">
 
       <!-- Topo escuro com a logo -->
       <div class="flex items-center justify-center gap-2 h-24 pb-2">
         <svg class="h-9 w-auto" viewBox="0 0 34 36" aria-hidden="true">
-          <rect x="0" y="22" width="8" height="14" fill="#c6d1a6" />
-          <rect x="13" y="12" width="8" height="24" fill="#82bfa0" />
-          <rect x="26" y="0" width="8" height="36" fill="#5f9c7d" />
+          <rect x="0" y="22" width="8" height="14" rx="1.5" fill="#c6d1a6" />
+          <rect x="13" y="12" width="8" height="24" rx="1.5" fill="#82bfa0" />
+          <rect x="26" y="0" width="8" height="36" rx="1.5" fill="#5f9c7d" />
         </svg>
         <span class="text-white text-3xl font-bold tracking-tight">DataWise</span>
       </div>
 
       <!-- Corpo branco com curva -->
-      <div class="bg-white rounded-tl-[90px] px-10 pt-8 pb-10">
-        <h1 class="text-center text-3xl font-extrabold text-black mb-2">CADASTRO</h1>
-        <p class="text-center text-xs text-palette-gray mb-8">Crie sua conta e comece a transformar seus dados</p>
+      <div class="bg-white rounded-tl-[90px] px-6 sm:px-10 pt-8 pb-10">
+        <h1 class="text-center text-2xl sm:text-3xl font-extrabold text-black mb-2">CADASTRO</h1>
+        <p class="text-center text-xs text-palette-gray mb-8">Crie sua conta e solicite acesso ao sistema</p>
 
-        <!-- Mensagem de sucesso -->
+        <!-- Mensagem de sucesso aguardando aprovação -->
         <div v-if="sucesso" class="flex flex-col items-center text-center py-6">
           <div class="w-14 h-14 rounded-full bg-palette-mid-green/15 flex items-center justify-center mb-4">
-            <svg class="w-7 h-7 text-palette-mid-green" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+            <svg class="w-7 h-7 text-[#3f5f5a]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
               <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
             </svg>
           </div>
-          <p class="font-semibold text-palette-chumbo">Conta criada com sucesso!</p>
-          <p class="text-xs text-palette-gray mt-1">Redirecionando para o login...</p>
+          <p class="font-semibold text-palette-chumbo">Cadastro enviado com sucesso!</p>
+          <p class="text-xs font-light text-gray-600 mt-2 mb-6 leading-relaxed">
+            Sua conta está aguardando aprovação de um administrador. Assim que for liberada, você poderá entrar normalmente.
+          </p>
+          <RouterLink to="/login"
+            class="inline-block bg-palette-mid-green text-white text-sm font-semibold px-6 py-2.5 rounded-lg hover:bg-[#6ba88a] transition-colors">
+            Ir para o login
+          </RouterLink>
         </div>
 
         <form v-else @submit.prevent="enviar" novalidate class="flex flex-col">
@@ -107,7 +115,7 @@ async function enviar() {
               :class="classeInput" class="pr-10" />
             <button type="button" @click="mostrarSenha = !mostrarSenha"
               :aria-label="mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'"
-              class="absolute inset-y-0 right-0 px-3 text-gray-400 hover:text-palette-gray">
+              class="absolute inset-y-0 right-0 px-3 text-gray-400 hover:text-palette-gray cursor-pointer">
               <svg v-if="!mostrarSenha" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
                 <circle cx="12" cy="12" r="3" />
@@ -131,27 +139,26 @@ async function enviar() {
 
           <label for="confirmar" class="text-xs font-medium text-palette-gray mb-1.5">Confirmar senha</label>
           <input id="confirmar" v-model="confirmarSenha" :type="mostrarSenha ? 'text' : 'password'"
-            autocomplete="new-password" :class="classeInput" class="mb-10" />
+            autocomplete="new-password" :class="classeInput" class="mb-8" />
 
           <div class="w-4/5 mx-auto">
             <button type="submit" :disabled="auth.carregando"
-              class="w-full h-10 rounded-lg bg-palette-mid-green text-white font-semibold hover:bg-[#6ba88a] transition-colors duration-300 shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+              class="w-full h-10 rounded-lg bg-palette-mid-green text-white font-semibold hover:bg-[#6ba88a] transition-colors duration-300 shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer">
               <span v-if="auth.carregando" class="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin"></span>
               {{ auth.carregando ? 'Criando conta...' : 'Criar conta' }}
             </button>
 
-            <p v-if="erroValidacao || auth.erro" role="alert" class="text-[11px] text-red-500 mt-1.5">
+            <p v-if="erroValidacao || auth.erro" role="alert" class="text-[11px] text-red-500 mt-2 text-center">
               {{ erroValidacao || auth.erro }}
             </p>
           </div>
 
           <p class="mt-6 text-center text-[11px] text-palette-gray">
             Já tem uma conta?
-            <RouterLink to="/login" class="font-semibold text-palette-mid-green hover:underline">Entrar</RouterLink>
+            <RouterLink to="/login" class="font-semibold text-[#3f5f5a] hover:underline">Entrar</RouterLink>
           </p>
         </form>
       </div>
     </section>
   </main>
 </template>
-

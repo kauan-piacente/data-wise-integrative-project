@@ -5,8 +5,10 @@ import AppHeader from '../components/AppHeader.vue'
 import BaseChart from '../components/BaseChart.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
+import { useAuthStore } from '../store/authStore'
 import { useUploadStore, formatarDataHora, formatarTamanho } from '../store/uploadStore.js'
 
+const auth = useAuthStore()
 const store = useUploadStore()
 const router = useRouter()
 const aba = ref('banco')
@@ -91,8 +93,10 @@ function remover(lote) {
   modalConfirmacao.value = {
     tipo: 'lote',
     item: lote,
-    titulo: 'Remover planilha',
-    mensagem: `Tem certeza de que deseja remover "${lote.arquivoNome}"? Todos os indicadores e dados vinculados a ela serão excluídos.`,
+    titulo: auth.isAdmin ? 'Excluir planilha permanentemente' : 'Remover planilha da sua conta',
+    mensagem: auth.isAdmin
+      ? `Tem certeza de que deseja excluir permanentemente "${lote.arquivoNome}"? Todos os dados e indicadores vinculados a ela serão removidos do banco para todos os usuários.`
+      : `Remover "${lote.arquivoNome}" da sua lista e dos seus painéis? Os dados continuarão salvos no sistema caso um administrador precise deles.`,
     textoConfirmar: 'Remover',
   }
 }
@@ -159,14 +163,20 @@ async function executarConfirmacao() {
 
     <!-- Filtros -->
     <div class="flex flex-col sm:flex-row gap-3 mb-6">
-      <input v-model="busca" type="search" placeholder="Buscar por nome do arquivo..."
-        class="flex-1 h-10 px-4 rounded-lg bg-white text-sm border border-gray-200 outline-none focus:ring-2 focus:ring-palette-mid-green/50 focus:border-palette-mid-green transition" />
-      <select v-if="aba === 'banco'" v-model="filtroStatus" class="h-10 px-3 rounded-lg bg-white text-sm border border-gray-200 outline-none focus:ring-2 focus:ring-palette-mid-green/50 focus:border-palette-mid-green transition">
-        <option value="TODOS">Todos os status</option>
-        <option value="PROCESSADO">Concluído</option>
-        <option value="PROCESSANDO">Processando</option>
-        <option value="ERRO">Erro</option>
-      </select>
+      <div class="flex-1">
+        <label for="busca-historico" class="sr-only">Buscar por nome do arquivo</label>
+        <input id="busca-historico" v-model="busca" type="search" placeholder="Buscar por nome do arquivo..."
+          class="w-full h-10 px-4 rounded-lg bg-white text-sm border border-gray-200 outline-none focus:ring-2 focus:ring-palette-mid-green/50 focus:border-palette-mid-green transition" />
+      </div>
+      <div v-if="aba === 'banco'">
+        <label for="filtro-status-historico" class="sr-only">Filtrar por status</label>
+        <select id="filtro-status-historico" v-model="filtroStatus" class="w-full sm:w-auto h-10 px-3 rounded-lg bg-white text-sm border border-gray-200 outline-none focus:ring-2 focus:ring-palette-mid-green/50 focus:border-palette-mid-green transition">
+          <option value="TODOS">Todos os status</option>
+          <option value="PROCESSADO">Concluído</option>
+          <option value="PROCESSANDO">Processando</option>
+          <option value="ERRO">Erro</option>
+        </select>
+      </div>
     </div>
 
     <!-- ================= PLANILHAS SALVAS ================= -->
@@ -181,7 +191,7 @@ async function executarConfirmacao() {
 
       <template v-else>
         <section class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
-          <div class="card p-4 sm:p-5"><p class="text-xs font-medium text-gray-500">Planilhas salvas</p><p class="text-2xl font-extrabold text-palette-chumbo mt-1">{{ resumo.lotes }}</p><p class="text-xs font-light text-gray-500 mt-1">{{ resumo.processados }} concluídas · {{ resumo.comErro }} com erro</p></div>
+          <div class="card p-4 sm:p-5"><p class="text-xs font-medium text-gray-500">Planilhas salvas</p><p class="text-2xl font-extrabold text-palette-chumbo mt-1">{{ resumo.lotes.toLocaleString('pt-BR') }}</p><p class="text-xs font-light text-gray-500 mt-1">{{ resumo.processados.toLocaleString('pt-BR') }} concluídas · {{ resumo.comErro.toLocaleString('pt-BR') }} com erro</p></div>
           <div class="card p-4 sm:p-5"><p class="text-xs font-medium text-gray-500">Registros enviados</p><p class="text-2xl font-extrabold text-palette-chumbo mt-1">{{ resumo.linhas.toLocaleString('pt-BR') }}</p><p class="text-xs font-light text-gray-500 mt-1">{{ resumo.validas.toLocaleString('pt-BR') }} válidos</p></div>
           <div class="card p-4 sm:p-5"><p class="text-xs font-medium text-gray-500">Taxa de aproveitamento</p><p class="text-2xl font-extrabold mt-1" :class="resumo.taxa >= 90 ? 'text-palette-mid-green' : 'text-palette-brown'">{{ resumo.taxa.toLocaleString('pt-BR') }}%</p><p class="text-xs font-light text-gray-500 mt-1">registros válidos</p></div>
           <div class="card p-4 sm:p-5"><p class="text-xs font-medium text-gray-500">Último envio</p><p class="text-sm sm:text-base font-bold text-palette-chumbo mt-2">{{ resumo.ultimo ? formatarDataHora(resumo.ultimo) : '—' }}</p></div>
@@ -219,10 +229,10 @@ async function executarConfirmacao() {
               <div class="bg-red-400" :style="{ width: taxa(lote.linhasInvalidas, lote.totalLinhas) + '%' }"></div>
             </div>
             <dl class="grid grid-cols-4 text-center text-xs">
-              <div><dt class="text-gray-500 font-light">Total</dt><dd class="font-bold text-palette-chumbo">{{ lote.totalLinhas }}</dd></div>
-              <div><dt class="text-gray-500 font-light">Válidas</dt><dd class="font-bold text-green-700">{{ lote.linhasValidas }}</dd></div>
-              <div><dt class="text-gray-500 font-light">Inválidas</dt><dd class="font-bold text-red-500">{{ lote.linhasInvalidas }}</dd></div>
-              <div><dt class="text-gray-500 font-light">Avisos</dt><dd class="font-bold text-palette-brown">{{ lote.linhasComAviso }}</dd></div>
+              <div><dt class="text-gray-500 font-light">Total</dt><dd class="font-bold text-palette-chumbo">{{ Number(lote.totalLinhas || 0).toLocaleString('pt-BR') }}</dd></div>
+              <div><dt class="text-gray-500 font-light">Válidas</dt><dd class="font-bold text-green-700">{{ Number(lote.linhasValidas || 0).toLocaleString('pt-BR') }}</dd></div>
+              <div><dt class="text-gray-500 font-light">Inválidas</dt><dd class="font-bold text-red-500">{{ Number(lote.linhasInvalidas || 0).toLocaleString('pt-BR') }}</dd></div>
+              <div><dt class="text-gray-500 font-light">Avisos</dt><dd class="font-bold text-palette-brown">{{ Number(lote.linhasComAviso || 0).toLocaleString('pt-BR') }}</dd></div>
             </dl>
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-gray-100">
               <p class="text-xs font-light text-gray-500">{{ lote.mensagem }}</p>

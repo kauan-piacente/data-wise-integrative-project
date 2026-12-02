@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import router from '../router'
 import AppHeader from '../components/AppHeader.vue'
 import BaseChart from '../components/BaseChart.vue'
@@ -18,6 +18,11 @@ const salvando = ref(false)
 const carregando = ref(true)
 const perfilSincronizado = ref(false)
 const sessaoExpirada = ref(false)
+let timerMensagem = null
+
+onUnmounted(() => {
+  if (timerMensagem) clearTimeout(timerMensagem)
+})
 
 onMounted(async () => {
   try {
@@ -55,8 +60,12 @@ const STATUS = {
 
 const membroDesde = computed(() => {
   if (!u.value.criadoEm) return null
-  const data = new Date(u.value.criadoEm)
-  const dias = Math.floor((Date.now() - data.getTime()) / 86400000)
+  const bruto = String(u.value.criadoEm)
+  const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(bruto) && !/[zZ]|[+-]\d{2}:\d{2}$/.test(bruto)
+    ? bruto + 'Z'
+    : bruto
+  const data = new Date(isoUtc)
+  const dias = Math.max(0, Math.floor((Date.now() - data.getTime()) / 86400000))
   return { data: data.toLocaleDateString('pt-BR'), dias }
 })
 
@@ -109,7 +118,8 @@ async function salvar() {
     mensagem.value = res.local
       ? 'Alterações salvas apenas neste navegador.'
       : 'Perfil atualizado com sucesso!'
-    setTimeout(() => (mensagem.value = ''), 4000)
+    if (timerMensagem) clearTimeout(timerMensagem)
+    timerMensagem = setTimeout(() => (mensagem.value = ''), 4000)
   } finally {
     salvando.value = false
   }
@@ -154,9 +164,13 @@ async function salvar() {
             </div>
             <dl class="w-full mt-5 text-sm divide-y divide-gray-100 text-left">
               <div class="flex justify-between py-2"><dt class="text-gray-500 font-light">Conta</dt><dd class="font-semibold text-palette-chumbo">#{{ u.id ?? '—' }}</dd></div>
-              <div class="flex justify-between py-2 gap-2"><dt class="text-gray-500 font-light">Membro desde</dt><dd class="font-semibold text-palette-chumbo text-right">{{ membroDesde ? `${membroDesde.data} (${membroDesde.dias} dias)` : '—' }}</dd></div>
-              <div class="flex justify-between py-2"><dt class="text-gray-500 font-light">Sessão</dt><dd class="font-semibold" :class="modoLocal ? 'text-palette-brown' : 'text-green-700'">{{ modoLocal ? 'Offline' : (perfilSincronizado ? 'Conectada' : 'Ativa') }}</dd></div>
+              <div class="flex justify-between py-2 gap-2"><dt class="text-gray-500 font-light">Membro desde</dt><dd class="font-semibold text-palette-chumbo text-right">{{ membroDesde ? `${membroDesde.data} (${membroDesde.dias} ${membroDesde.dias === 1 ? 'dia' : 'dias'})` : '—' }}</dd></div>
+              <div class="flex justify-between py-2"><dt class="text-gray-500 font-light">Sessão</dt><dd class="font-semibold" :class="sessaoExpirada ? 'text-red-600' : (modoLocal ? 'text-palette-brown' : 'text-green-700')">{{ sessaoExpirada ? 'Expirada' : (modoLocal ? 'Offline' : (perfilSincronizado ? 'Conectada' : 'Ativa')) }}</dd></div>
             </dl>
+            <RouterLink v-if="auth.isAdmin" to="/admin/usuarios"
+              class="w-full mt-4 text-center text-xs font-semibold text-white bg-[#3f5f5a] hover:bg-[#324c48] py-2.5 px-4 rounded-lg transition-colors">
+              Gerenciar aprovações de usuários →
+            </RouterLink>
           </div>
         </div>
 
@@ -165,23 +179,30 @@ async function salvar() {
           <div class="flex items-start justify-between gap-3 mb-4">
             <div>
               <h2 class="section-title">Minha atividade</h2>
-              <p class="section-subtitle">Resumo das planilhas enviadas recentemente</p>
+              <p class="section-subtitle">Resumo das planilhas enviadas neste navegador e salvas na nuvem</p>
             </div>
             <RouterLink to="/historico" class="text-sm font-semibold text-[#3f5f5a] hover:text-palette-mid-green hover:underline shrink-0">Ver histórico →</RouterLink>
           </div>
 
-          <div v-if="!atividade.total" class="text-sm font-light text-gray-500 py-10 text-center">
-            Nenhum upload registrado ainda. <RouterLink to="/uploads" class="text-[#3f5f5a] font-semibold underline">Enviar planilha</RouterLink>
+          <div v-if="!atividade.total" class="space-y-4">
+            <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-4 flex items-center justify-between">
+              <div>
+                <p class="text-xs font-light text-gray-500">Planilhas salvas na nuvem</p>
+                <p class="text-2xl font-extrabold text-palette-chumbo mt-0.5">{{ upload.lotes.length.toLocaleString('pt-BR') }}</p>
+              </div>
+              <RouterLink to="/uploads" class="text-sm font-semibold text-[#3f5f5a] hover:underline">Enviar planilha →</RouterLink>
+            </div>
+            <p class="text-xs font-light text-gray-500 text-center py-4">Nenhum envio registrado neste navegador ainda.</p>
           </div>
           <div v-else class="grid grid-cols-1 sm:grid-cols-5 gap-5 items-center">
             <div class="sm:col-span-2">
               <BaseChart type="doughnut" :data="graficoAtividade" :options="opcoesAtividade" height="190px" aria-label="Uploads validados e recusados" />
             </div>
             <div class="sm:col-span-3 grid grid-cols-2 gap-3">
-              <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Arquivos enviados</p><p class="text-xl font-extrabold text-palette-chumbo mt-0.5">{{ atividade.total }}</p></div>
+              <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Arquivos enviados</p><p class="text-xl font-extrabold text-palette-chumbo mt-0.5">{{ atividade.total.toLocaleString('pt-BR') }}</p></div>
               <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Registros analisados</p><p class="text-xl font-extrabold text-palette-chumbo mt-0.5">{{ atividade.linhas.toLocaleString('pt-BR') }}</p></div>
               <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Registros válidos</p><p class="text-xl font-extrabold text-green-700 mt-0.5">{{ atividade.validas.toLocaleString('pt-BR') }}</p></div>
-              <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Planilhas salvas</p><p class="text-xl font-extrabold text-palette-chumbo mt-0.5">{{ upload.lotes.length || '—' }}</p></div>
+              <div class="rounded-xl bg-palette-offwhite border border-gray-100 p-3"><p class="text-xs font-light text-gray-500">Planilhas salvas</p><p class="text-xl font-extrabold text-palette-chumbo mt-0.5">{{ upload.lotes.length ? upload.lotes.length.toLocaleString('pt-BR') : '—' }}</p></div>
               <div class="col-span-2 rounded-xl bg-palette-offwhite border border-gray-100 p-3 min-w-0">
                 <p class="text-xs font-light text-gray-500">Último arquivo</p>
                 <p class="text-sm font-semibold text-palette-chumbo truncate">{{ atividade.ultimo.nome }}.{{ atividade.ultimo.extensao.toLowerCase() }}</p>
@@ -193,7 +214,7 @@ async function salvar() {
       </section>
 
       <!-- Formulário de dados -->
-      <form @submit.prevent="salvar" class="card p-5 sm:p-8 flex flex-col">
+      <form @submit.prevent="salvar" novalidate class="card p-5 sm:p-8 flex flex-col">
         <h2 class="section-title mb-1">Informações pessoais</h2>
         <p class="section-subtitle mb-6">
           {{ modoLocal ? 'Modo offline: as alterações ficam salvas apenas neste navegador.' : 'Alterações de nome e e-mail são salvas automaticamente na sua conta.' }}

@@ -1,25 +1,40 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import router from '../router'
 import AppHeader from '../components/AppHeader.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
 import SeletorPlanilha from '../components/SeletorPlanilha.vue'
+import { useAuthStore } from '../store/authStore'
 import { useUploadStore } from '../store/uploadStore.js'
 
+const auth = useAuthStore()
 const store = useUploadStore()
 const carregando = ref(false)
 
 onMounted(async () => {
   if (!store.estatisticasAtivas) {
     carregando.value = true
-    await store.carregarUltimoLote()
-    carregando.value = false
+    try {
+      await store.carregarUltimoLote()
+    } finally {
+      carregando.value = false
+    }
   }
 })
 
-// Combina os insights gerados a partir da carteira analisada
+function irParaLogin() {
+  auth.logout()
+  router.push('/login')
+}
+
+function normalizarCidade(nome) {
+  return String(nome || '').trim().toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+// Combina os insights estruturados gerados pelo servidor com fallback local de linhas válidas
 const insights = computed(() => {
   const lista = []
-  const est = store.estatisticas
+  const est = store.estatisticasAtivas
 
   if (est?.insights?.length) {
     const titulosPadrao = [
@@ -31,7 +46,16 @@ const insights = computed(() => {
       'Sazonalidade de contratações',
       'Relação entre serviços e faturamento',
     ]
-    est.insights.forEach((frase, idx) => {
+    est.insights.forEach((item, idx) => {
+      if (item && typeof item === 'object' && item.texto) {
+        lista.push({
+          tipo: item.tipo || 'oportunidade',
+          titulo: item.titulo || `Destaque #${idx + 1}`,
+          texto: item.texto,
+        })
+        return
+      }
+      const frase = String(item || '')
       const isAtencao = frase.toLowerCase().includes('puxam a média') || frase.toLowerCase().includes('negativa')
       lista.push({
         tipo: isAtencao ? 'atencao' : 'oportunidade',
@@ -40,27 +64,35 @@ const insights = computed(() => {
       })
     })
   } else if (store.dadosTratados.length) {
-    const clientes = store.dadosTratados
+    const bloqueadas = new Set(store.erros.filter((e) => e.bloqueante !== false).map((e) => e.linha))
+    const clientes = store.dadosTratados.filter((c) => !bloqueadas.has(c.numeroLinha))
     const total = clientes.length
 
-    const cidades = {}
-    clientes.forEach((c) => { if (c.cidade) cidades[c.cidade] = (cidades[c.cidade] || 0) + 1 })
-    const [cidadeTop, qtdTop] = Object.entries(cidades).sort((a, b) => b[1] - a[1])[0] || []
-    if (cidadeTop) {
-      lista.push({
-        tipo: 'oportunidade',
-        titulo: `${cidadeTop} é seu principal mercado`,
-        texto: `${qtdTop} clientes (${Math.round((qtdTop / total) * 100)}% da carteira) estão em ${cidadeTop}. Considere ações regionais de fidelização.`,
+    if (total > 0) {
+      const cidades = {}
+      clientes.forEach((c) => {
+        if (c.cidade) {
+          const cid = normalizarCidade(c.cidade)
+          cidades[cid] = (cidades[cid] || 0) + 1
+        }
       })
-    }
+      const [cidadeTop, qtdTop] = Object.entries(cidades).sort((a, b) => b[1] - a[1])[0] || []
+      if (cidadeTop) {
+        lista.push({
+          tipo: 'oportunidade',
+          titulo: `${cidadeTop} é seu principal mercado`,
+          texto: `${qtdTop} ${qtdTop === 1 ? 'cliente' : 'clientes'} (${Math.round((qtdTop / total) * 100)}% da carteira) estão em ${cidadeTop}. Considere ações regionais de fidelização.`,
+        })
+      }
 
-    const nivelC = clientes.filter((c) => c.nivel_cliente === 'C').length
-    if (nivelC / total >= 0.3) {
-      lista.push({
-        tipo: 'atencao',
-        titulo: 'Muitos clientes no nível C',
-        texto: `${nivelC} clientes (${Math.round((nivelC / total) * 100)}%) estão no nível C. Há espaço para campanhas de upgrade.`,
-      })
+      const nivelC = clientes.filter((c) => c.nivel_cliente === 'C').length
+      if (nivelC / total >= 0.3) {
+        lista.push({
+          tipo: 'atencao',
+          titulo: 'Muitos clientes no nível C',
+          texto: `${nivelC} ${nivelC === 1 ? 'cliente' : 'clientes'} (${Math.round((nivelC / total) * 100)}%) estão no nível C. Há espaço para campanhas de upgrade.`,
+        })
+      }
     }
   }
 
@@ -77,10 +109,22 @@ const insights = computed(() => {
   }
 
   if (lista.length > 0) {
-    const errosBloqueantes = store.erros.filter((e) => e.bloqueante !== false).length
-    lista.push(errosBloqueantes > 0
-      ? { tipo: 'alerta', titulo: 'Qualidade dos dados', texto: `Foram encontrados ${errosBloqueantes} problema(s) na planilha. Consulte o Relatório de Validação para ver os detalhes.` }
-      : { tipo: 'oportunidade', titulo: 'Dados consistentes e validados', texto: 'Todos os registros válidos foram analisados e salvos com segurança.' })
+    const errosLocais = store.erros.filter((e) => e.bloqueante !== false).length
+    const invalidasServidor = est?.qualidade?.linhasInvalidas || 0
+    const totalProblemas = errosLocais > 0 ? errosLocais : invalidasServidor
+
+    lista.push(totalProblemas > 0
+      ? {
+          tipo: 'alerta',
+          titulo: 'Qualidade dos dados',
+          texto: `Foram encontrados ${totalProblemas} registro(s) com problema na planilha. Consulte o Relatório de Validação para ver os detalhes.`,
+          linkRelatorio: true,
+        }
+      : {
+          tipo: 'oportunidade',
+          titulo: 'Dados consistentes e validados',
+          texto: 'Todos os registros válidos foram analisados e salvos com segurança.',
+        })
   }
 
   return lista
@@ -112,6 +156,15 @@ const estilos = {
       </div>
     </div>
 
+    <div v-if="store.sessaoExpirada"
+      class="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm">
+      <span>Sua sessão expirou. Faça login novamente para atualizar seus insights.</span>
+      <button type="button" @click="irParaLogin"
+        class="self-start sm:self-auto bg-amber-600 text-white font-semibold px-4 py-1.5 rounded-lg hover:bg-amber-700 transition-colors cursor-pointer shrink-0">
+        Fazer login novamente
+      </button>
+    </div>
+
     <LoadingSkeleton v-if="carregando" variant="insights" />
 
     <template v-else-if="store.temDados || insights.length">
@@ -130,12 +183,16 @@ const estilos = {
         :class="{ 'opacity-60 pointer-events-none transition-opacity duration-200': store.trocandoPlanilha }">
         <article v-for="(insight, idx) in insights" :key="idx"
           class="card p-6 hover:border-palette-mid-green/50 transition-colors">
-          <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full mb-3" :class="estilos[insight.tipo].badge">
-            <span class="w-1.5 h-1.5 rounded-full" :class="estilos[insight.tipo].dot"></span>
-            {{ estilos[insight.tipo].rotulo }}
+          <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full mb-3" :class="(estilos[insight.tipo] || estilos.oportunidade).badge">
+            <span class="w-1.5 h-1.5 rounded-full" :class="(estilos[insight.tipo] || estilos.oportunidade).dot"></span>
+            {{ (estilos[insight.tipo] || estilos.oportunidade).rotulo }}
           </span>
           <h2 class="section-title mb-2">{{ insight.titulo }}</h2>
           <p class="text-sm font-light text-gray-600 leading-relaxed">{{ insight.texto }}</p>
+          <RouterLink v-if="insight.linkRelatorio" to="/relatorio"
+            class="inline-block mt-3 text-xs font-semibold text-[#3f5f5a] hover:underline">
+            Abrir Relatório de Validação →
+          </RouterLink>
         </article>
       </section>
     </template>
