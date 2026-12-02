@@ -5,8 +5,10 @@ import static com.senai.backend_java.services.Colunas.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -51,8 +53,9 @@ public class ClienteValidacaoService {
 
     private static final Pattern RE_CODIGO = Pattern.compile("^[A-Za-z0-9_-]{1,60}$");
     private static final Pattern RE_UF = Pattern.compile("^[A-Za-z]{2}$");
-    private static final Pattern DATA_ISO = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2})([T ].*)?$");
-    private static final DateTimeFormatter BR = DateTimeFormatter.ofPattern("d/M/uuuu");
+    private static final Pattern DATA_ISO = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2})(?:[T ]\\d{2}:\\d{2}.*)?$");
+    private static final DateTimeFormatter BR = DateTimeFormatter.ofPattern("d/M/uuuu").withResolverStyle(ResolverStyle.STRICT);
+    private static final ZoneId ZONA_NEGOCIO = ZoneId.of("America/Sao_Paulo");
     private static final BigDecimal LIMITE_FATURAMENTO = new BigDecimal("1000000000000");
     private static final Set<String> NIVEIS = Set.of("A", "B", "C");
     private static final int ANO_MINIMO = 1990;
@@ -65,10 +68,15 @@ public class ClienteValidacaoService {
         Map<String, Integer> codigos = new HashMap<>();
         Map<String, Integer> conteudos = new HashMap<>();
         Map<String, String> codigoDoConteudo = new HashMap<>();
-        LocalDate hoje = LocalDate.now();
+        LocalDate hoje = LocalDate.now(ZONA_NEGOCIO);
+        int anoMaximo = hoje.getYear() + 5;
 
         for (int i = 0; i < linhas.size(); i++) {
             LinhaEnvio linha = linhas.get(i);
+            if (linha == null) {
+                saida.add(new ResultadoLinha(i + 2, Map.of(), List.of("Linha vazia ou inválida"), List.of()));
+                continue;
+            }
             int numero = linha.numeroLinha() == null ? i + 2 : linha.numeroLinha();
             List<String> erros = new ArrayList<>();
             List<String> avisos = new ArrayList<>();
@@ -95,16 +103,10 @@ public class ClienteValidacaoService {
                 if (valores.get(campo).isEmpty()) erros.add(campo + ": campo obrigatório vazio");
             }
 
-            // Validação de formato e duplicidade do código do cliente (sem diferenciar maiúsculas e minúsculas)
+            // Validação de formato do código do cliente (unicidade checada após validar os demais campos)
             String codigo = valores.get(CODIGO);
-            if (!codigo.isEmpty()) {
-                if (!RE_CODIGO.matcher(codigo).matches()) {
-                    erros.add(CODIGO + ": use apenas letras, números, '-' ou '_'");
-                }
-                Integer primeira = codigos.putIfAbsent(codigo.toUpperCase(Locale.ROOT), numero);
-                if (primeira != null) {
-                    erros.add(CODIGO + ": código duplicado (já usado na linha " + primeira + ")");
-                }
+            if (!codigo.isEmpty() && !RE_CODIGO.matcher(codigo).matches()) {
+                erros.add(CODIGO + ": use apenas letras, números, '-' ou '_'");
             }
 
             // Validação e aviso de padronização do segmento empresarial
@@ -149,18 +151,27 @@ public class ClienteValidacaoService {
                 }
             }
 
-            // Verificação da lista de serviços contratados
+            // Verificação da lista de serviços contratados (mesmos delimitadores de front e Python)
             String servicos = valores.get(SERVICOS);
-            if (!servicos.isEmpty() && Arrays.stream(servicos.split(";")).allMatch(String::isBlank)) {
-                erros.add(SERVICOS + ": nenhum serviço informado");
+            if (!servicos.isEmpty()) {
+                List<String> listaServicos = Arrays.stream(servicos.split("[;,|]"))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .toList();
+                if (listaServicos.isEmpty()) {
+                    erros.add(SERVICOS + ": nenhum serviço informado");
+                } else if (listaServicos.stream().anyMatch(s -> s.length() > 120)) {
+                    erros.add(SERVICOS + ": nome de serviço excede 120 caracteres");
+                }
             }
 
             // Validação e normalização da data de contratação
             String data = valores.get(DATA);
             if (!data.isEmpty()) {
                 Optional<LocalDate> d = lerData(data);
-                if (d.isEmpty() || d.get().getYear() < ANO_MINIMO) {
-                    erros.add(DATA + ": '" + data + "' não é uma data válida (use dd/mm/aaaa ou aaaa-mm-dd)");
+                if (d.isEmpty() || d.get().getYear() < ANO_MINIMO || d.get().getYear() > anoMaximo) {
+                    erros.add(DATA + ": '" + data + "' não é uma data válida (use dd/mm/aaaa ou aaaa-mm-dd entre "
+                            + ANO_MINIMO + " e " + anoMaximo + ")");
                 } else {
                     if (d.get().isAfter(hoje)) avisos.add(DATA + ": data no futuro");
                     valores.put(DATA, d.get().toString());
@@ -183,6 +194,14 @@ public class ClienteValidacaoService {
                 codigoDoConteudo.putIfAbsent(chave, codigo);
             }
 
+            // Verifica duplicidade de código somente entre linhas válidas até aqui
+            if (erros.isEmpty() && !codigo.isEmpty()) {
+                Integer primeira = codigos.putIfAbsent(codigo.toUpperCase(Locale.ROOT), numero);
+                if (primeira != null) {
+                    erros.add(CODIGO + ": código duplicado (já usado na linha " + primeira + ")");
+                }
+            }
+
             saida.add(new ResultadoLinha(numero, valores, erros, avisos));
         }
         return saida;
@@ -192,7 +211,8 @@ public class ClienteValidacaoService {
      * Converte texto numérico ou monetário (padrão brasileiro ou americano) em BigDecimal.
      */
     static Optional<BigDecimal> lerDecimal(String texto) {
-        String t = texto.replace("R$", "")
+        if (texto == null) return Optional.empty();
+        String t = texto.replaceAll("(?i)R\\$", "")
                 .replace('\u00A0', ' ')
                 .replaceAll("\\s", "");
         if (t.isEmpty() || !t.matches("^-?[0-9.,]+$")) return Optional.empty();
@@ -239,7 +259,8 @@ public class ClienteValidacaoService {
                     c.consultor(),
                     c.segmento(),
                     c.nivelCliente(),
-                    c.faturamentoAnual() == null ? null : BigDecimal.valueOf(c.faturamentoAnual()).toPlainString(),
+                    c.faturamentoAnual() != null && Double.isFinite(c.faturamentoAnual())
+                            ? BigDecimal.valueOf(c.faturamentoAnual()).toPlainString() : null,
                     c.servicosContratados(),
                     c.dataContratacao() == null ? null : c.dataContratacao().toString(),
                     c.cidade(),

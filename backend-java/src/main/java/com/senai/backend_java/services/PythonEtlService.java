@@ -30,15 +30,19 @@ import tools.jackson.databind.ObjectMapper;
 public class PythonEtlService {
     private static final Logger log = LoggerFactory.getLogger(PythonEtlService.class.getName());
 
-    private final String url;
+    private final URI uri;
     private final String chave;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final ObjectMapper json;
 
     public PythonEtlService(AppProperties props, ObjectMapper json) {
-        this.url = props.etl() == null || props.etl().url() == null || props.etl().url().isBlank()
+        String rawUrl = props.etl() == null || props.etl().url() == null || props.etl().url().isBlank()
                 ? "http://localhost:8000/etl" : props.etl().url().trim();
+        this.uri = URI.create(rawUrl);
         this.chave = props.etl() == null || props.etl().key() == null ? "" : props.etl().key().trim();
+        if (this.chave.isEmpty()) {
+            log.warn("app.etl.key (ETL_KEY) está vazio: chamadas ao serviço Python seguirão sem autenticação.");
+        }
         this.json = json;
     }
 
@@ -51,9 +55,9 @@ public class PythonEtlService {
         pedido.put("invalidas", invalidas);
         pedido.put("comAviso", comAviso);
         pedido.put("linhas", linhas);
-        log.info("Enviando {} linhas ao Python: POST {}", linhas.size(), url);
+        log.info("Enviando {} linhas ao serviço de análise: POST {}", linhas.size(), uri);
         try {
-            HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
+            HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofMinutes(5))
                     .header("Content-Type", "application/json; charset=utf-8")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(pedido)));
@@ -63,7 +67,8 @@ public class PythonEtlService {
             }
             return json.readValue(corpoResposta, new TypeReference<Map<String, Object>>() {});
         } catch (JacksonException e) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Erro ao processar o JSON do ETL: " + e.getMessage());
+            log.error("Erro ao interpretar JSON do serviço de análise", e);
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Resposta inválida do serviço de análise de dados.");
         }
     }
 
@@ -72,16 +77,18 @@ public class PythonEtlService {
         try {
             HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() != 200) {
-                throw new ApiException(HttpStatus.BAD_GATEWAY,
-                        "O serviço Python respondeu " + resp.statusCode() + ": " + resp.body());
+                log.error("Serviço de análise respondeu status {}: {}", resp.statusCode(), resp.body());
+                HttpStatus status = resp.statusCode() == 422 ? HttpStatus.UNPROCESSABLE_ENTITY : HttpStatus.BAD_GATEWAY;
+                throw new ApiException(status, "Não foi possível concluir o processamento da planilha.");
             }
             return resp.body();
         } catch (IOException e) {
+            log.error("Falha de conexão com o serviço de análise em {}", uri, e);
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Não foi possível falar com o serviço Python (ele está ligado? uvicorn api:app --port 8000).");
+                    "Serviço de análise temporariamente indisponível. Tente novamente em instantes.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "A chamada ao Python foi interrompida.");
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "O processamento da planilha foi interrompido.");
         }
     }
 }

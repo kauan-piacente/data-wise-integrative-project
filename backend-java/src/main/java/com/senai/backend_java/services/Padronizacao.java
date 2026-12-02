@@ -23,6 +23,7 @@ public final class Padronizacao {
 
   /** Remove acentos, converte para minúsculas e elimina pontuação para comparação uniforme. */
   static String simples(String texto) {
+      if (texto == null) return "";
       String semAcento = Normalizer.normalize(texto, Normalizer.Form.NFD).replaceAll("\\p{M}+", "");
       return semAcento.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
   }
@@ -34,6 +35,7 @@ public final class Padronizacao {
 
   /** Formata nomes próprios com iniciais maiúsculas, mantendo preposições em minúsculo. */
   public static String tituloNome(String texto) {
+      if (texto == null || texto.isBlank()) return "";
       String[] palavras = texto.trim().toLowerCase(Locale.ROOT).split("\\s+");
       StringBuilder sb = new StringBuilder();
       for (int i = 0; i < palavras.length; i++) {
