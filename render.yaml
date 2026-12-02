@@ -10,6 +10,8 @@ services:
     dockerContext: .
     healthCheckPath: /saude
     envVars:
+      - key: APP_ENV
+        value: production
       - key: DB_HOST
         sync: false
       - key: DB_PORT

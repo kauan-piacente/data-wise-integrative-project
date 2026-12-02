@@ -14,7 +14,7 @@ Este guia descreve a publicação em produção dos 4 módulos do projeto:
 
 1. No portal da Azure, abra o servidor **`data-wize.postgres.database.azure.com`** → menu **Networking (Rede)**.
 2. Libere o acesso para que os servidores do Render consigam conectar ao PostgreSQL:
-   - Adicione os **Outbound IP Addresses** exibidos na aba *Connect* de cada serviço no Render, **ou** (para ambiente acadêmico/demonstração) libere temporariamente a regra `0.0.0.0` até `255.255.255.255` mantendo `SSL/TLS` obrigatório (`sslmode=require`).
+   - Adicione apenas os **Outbound IP Addresses** exibidos na aba *Connect* de cada serviço no Render e mantenha `SSL/TLS` obrigatório (`sslmode=require`). Evite liberar `0.0.0.0–255.255.255.255` em produção.
 3. Confirme que o banco **`data-wize`** possui todas as tabelas definidas em `database/schema.sql` (incluindo `token_recuperacao_senha`).
 
 ---
@@ -40,6 +40,7 @@ Você pode subir ambos automaticamente com o Blueprint `render.yaml`:
 ### Variáveis do serviço `datawise-analytics-python`
 | Variável | Valor |
 | :--- | :--- |
+| `APP_ENV` | `production` |
 | `DB_HOST` | `data-wize.postgres.database.azure.com` |
 | `DB_PORT` | `5432` |
 | `DB_NAME` | `data-wize` |

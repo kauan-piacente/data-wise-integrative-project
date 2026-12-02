@@ -4,7 +4,7 @@ Documento de contexto técnico e funcional para continuidade de desenvolvimento,
 
 - **Repositório:** `data-wise-integrative-project`
 - **Branch atual:** `login`
-- **Última atualização:** 26/11/2026
+- **Última atualização:** 02/12/2026
 
 ---
 
@@ -32,7 +32,6 @@ O sistema é composto por **4 módulos integrados**:
 ### Rotas (`src/router/index.js`)
 - **Públicas:**
   - `/` — `Home.vue`
-  - `/functionality` — `Functionality.vue`
   - `/contact` — `Contact.vue`
   - `/login` — `Login.vue`
   - `/cadastro` — `Cadastro.vue`
@@ -44,6 +43,7 @@ O sistema é composto por **4 módulos integrados**:
   - `/insights` — `Insights.vue`
   - `/perfil` — `Perfil.vue`
   - `/relatorio` — `Relatorio.vue`
+  - `/admin/usuarios` — `AdminUsuarios.vue` (`meta: { requerAuth: true, requerAdmin: true }`)
 
 ### Stores Pinia (`src/store/`)
 - **`authStore.js`:** gerencia `token` (JWT), `usuario`, `login`, `cadastrar`, `carregarPerfil`, `atualizarPerfil`, `solicitarRecuperacao`, `redefinirSenha` e `logout`.
@@ -68,7 +68,7 @@ O sistema é composto por **4 módulos integrados**:
 
 ### Endpoints principais
 - **Autenticação (`AuthController` — `/api/auth`):**
-  - `POST /api/auth/cadastro` — cria usuário (público; senha de 8 a 72 caracteres com letras e números).
+  - `POST /api/auth/cadastro` — cria usuário com status `PENDENTE` aguardando aprovação de administrador (público; senha de 8 a 72 caracteres com letras e números).
   - `POST /api/auth/login` — autentica e retorna `{ token, tipo: "Bearer", usuario }` (público; JWT expira em 60 min).
   - `POST /api/auth/esqueci-senha` — gera código numérico de 6 dígitos com hash BCrypt e validade de 15 min (público; resposta genérica para não expor e-mails).
   - `POST /api/auth/redefinir-senha` — valida código e atualiza a senha (público).
@@ -79,7 +79,10 @@ O sistema é composto por **4 módulos integrados**:
   - `GET /api/uploads/lotes` — lista os 20 lotes mais recentes (datas serializadas em UTC ISO-8601).
   - `GET /api/uploads/ultimo` — retorna o último lote `PROCESSADO` com suas estatísticas.
   - `GET /api/uploads/{id}` — retorna lote específico com estatísticas.
-  - `DELETE /api/uploads/{id}` — remove lote e todos os registros vinculados via `ON DELETE CASCADE`.
+  - `DELETE /api/uploads/{id}` — `ADMIN` remove lote e registros vinculados via `ON DELETE CASCADE`; usuário comum oculta o lote apenas para sua conta (`upload_lote_oculto`).
+- **Administração (`UsuarioAdminController` — `/api/admin/usuarios`, exige `ROLE_ADMIN`):**
+  - `GET /api/admin/usuarios` — lista usuários com filtro opcional por `status`.
+  - `PATCH /api/admin/usuarios/{id}/status` — aprova (`APROVADO`) ou bloqueia (`BLOQUEADO`) contas.
 
 ---
 
@@ -99,9 +102,10 @@ O sistema é composto por **4 módulos integrados**:
 ## 5. Banco de Dados (`database/schema.sql`)
 
 Tabelas no PostgreSQL:
-- `usuarios` — contas, perfis (`USER` / `ADMIN`), status (`APROVADO` / `PENDENTE` / `BLOQUEADO`) e `criado_em`.
-- `token_recuperacao_senha` — códigos temporários de recuperação (`codigo_hash`, `expira_em`, `usado`, FK `usuario_id` com `ON DELETE CASCADE`).
+- `usuarios` — contas, perfis (`USER` / `ADMIN`), status (`APROVADO` / `PENDENTE` / `BLOQUEADO`), `token_version` e `criado_em`.
+- `token_recuperacao_senha` — códigos temporários de recuperação (`codigo_hash`, `expira_em`, `tentativas`, `usado`, FK `usuario_id` com `ON DELETE CASCADE`).
 - `upload_lote` — metadados de cada planilha importada.
+- `upload_lote_oculto` — controle de planilhas ocultadas individualmente por usuários comuns (`PRIMARY KEY (usuario_id, lote_id)`, `ON DELETE CASCADE`).
 - `consultor`, `segmento`, `servico` — cadastros auxiliares padronizados (`UNIQUE(nome)`).
 - `cliente` — clientes limpos vinculados ao lote (`UNIQUE(lote_id, codigo_cti)`, `ON DELETE CASCADE`).
 - `contrato` — serviços contratados por cliente (`UNIQUE(cliente_id, servico_id)`, `ON DELETE CASCADE`).
