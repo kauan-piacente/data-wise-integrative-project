@@ -277,6 +277,7 @@ export const useUploadStore = defineStore("upload", {
         lotes: [],
         lotesCarregando: false,
         lotesErro: "",
+        trocandoPlanilha: false,
         progresso: 0,
         carregando: false,
         mensagemErro: "",
@@ -292,10 +293,9 @@ export const useUploadStore = defineStore("upload", {
     getters: {
         temDados: (state) => state.dadosTratados.length > 0 || !!state.estatisticas,
 
-        dataUploadFormatada: (state) => {
-            if (!state.dataUpload) return ""
-            return new Date(state.dataUpload).toLocaleString("pt-BR")
-        },
+        dataUploadFormatada: (state) => formatarDataHora(state.dataUpload),
+
+        lotesProcessados: (state) => state.lotes.filter((l) => l.status === "PROCESSADO"),
 
         totalRegistros: (state) => {
             if (state.dadosTratados.length > 0) return state.dadosTratados.length
@@ -433,6 +433,10 @@ export const useUploadStore = defineStore("upload", {
 
             if (this.loteId === id) {
                 this.limpar()
+                this.estatisticas = null
+                this.loteId = null
+                this.nomeArquivo = ""
+                this.dataUpload = null
                 await this.carregarUltimoLote()
             }
             return true
@@ -440,20 +444,25 @@ export const useUploadStore = defineStore("upload", {
 
         // Abre um lote específico do banco e torna suas estatísticas as ativas no Dashboard/Insights
         async abrirLote(id) {
-            const urls = [`${API_URL}/uploads/${id}`, ...(ETL_API_URL ? [`${ETL_API_URL}/lotes/${id}`] : [])]
-            for (const url of urls) {
-                try {
-                    const resp = await fetch(url, { headers: cabecalhosAuth() })
-                    if (resp.ok) {
-                        const dados = await resp.json()
-                        if (!dados?.estatisticas) return false
-                        this.limpar()
-                        this.aplicarLoteRemoto(dados)
-                        return true
-                    }
-                } catch { /* tenta o próximo serviço */ }
+            this.trocandoPlanilha = true
+            try {
+                const urls = [`${API_URL}/uploads/${id}`, ...(ETL_API_URL ? [`${ETL_API_URL}/lotes/${id}`] : [])]
+                for (const url of urls) {
+                    try {
+                        const resp = await fetch(url, { headers: cabecalhosAuth() })
+                        if (resp.ok) {
+                            const dados = await resp.json()
+                            if (!dados?.estatisticas) return false
+                            this.limpar()
+                            this.aplicarLoteRemoto(dados)
+                            return true
+                        }
+                    } catch { /* tenta o próximo serviço */ }
+                }
+                return false
+            } finally {
+                this.trocandoPlanilha = false
             }
-            return false
         },
 
         marcarErro(item, mensagem) {
@@ -665,7 +674,7 @@ export const useUploadStore = defineStore("upload", {
             if (!dados || !dados.estatisticas) return
             this.loteId = dados.loteId || dados.id || null
             this.nomeArquivo = dados.arquivoNome || this.nomeArquivo || "Último lote processado"
-            this.dataUpload = dados.enviadoEm ? new Date(dados.enviadoEm) : new Date()
+            this.dataUpload = dados.enviadoEm || new Date()
             this.estatisticas = dados.estatisticas
         },
 

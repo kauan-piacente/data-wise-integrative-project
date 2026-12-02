@@ -3,8 +3,9 @@ import { computed, onMounted, ref } from 'vue'
 import AppHeader from '../components/AppHeader.vue'
 import BaseChart from '../components/BaseChart.vue'
 import LoadingSkeleton from '../components/LoadingSkeleton.vue'
+import SeletorPlanilha from '../components/SeletorPlanilha.vue'
 import { useAuthStore } from '../store/authStore'
-import { useUploadStore, formatarMoeda, formatarMoedaCompacta, formatarMes, formatarDataHora } from '../store/uploadStore.js'
+import { useUploadStore, formatarMoeda, formatarMoedaCompacta, formatarMes } from '../store/uploadStore.js'
 
 const auth = useAuthStore()
 const store = useUploadStore()
@@ -21,7 +22,6 @@ onMounted(async () => {
 const primeiroNome = computed(() => (auth.usuario?.nome || '').split(' ')[0])
 const est = computed(() => store.estatisticasAtivas)
 const r = computed(() => est.value?.resumo || {})
-const origemLocal = computed(() => est.value?.origem === 'local')
 
 // Paleta da identidade visual (verde DataWise) usada em todos os gráficos
 const VERDES = ['#3f5f5a', '#5f9c7d', '#82bfa0', '#a8d5bd', '#c6d1a6', '#efe8b2', '#7a6f5d', '#52796F']
@@ -180,7 +180,7 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
         <h1 class="page-title">
           Olá<span v-if="primeiroNome">, <span class="text-palette-mid-green">{{ primeiroNome }}</span></span>!
         </h1>
-        <p class="page-subtitle">Resumo da carteira de clientes da última planilha importada</p>
+        <p class="page-subtitle">Resumo da carteira de clientes da planilha selecionada</p>
       </div>
       <div class="flex flex-wrap gap-2">
         <RouterLink to="/historico" class="text-sm font-medium text-gray-700 bg-white border border-gray-200 px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors">Histórico</RouterLink>
@@ -198,19 +198,9 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
     </div>
 
     <template v-else>
-      <!-- Origem dos dados -->
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm mb-6 px-4 py-2.5 rounded-xl border"
-        :class="origemLocal ? 'bg-palette-light-yellow/50 border-palette-mid-yellow text-palette-brown' : 'bg-white border-gray-200/80 text-gray-600'">
-        <span class="font-medium text-palette-chumbo truncate max-w-full">{{ store.nomeArquivo || 'Planilha' }}</span>
-        <span v-if="store.dataUpload" class="text-gray-300">·</span>
-        <span v-if="store.dataUpload" class="font-light text-gray-500">{{ formatarDataHora(store.dataUpload) }}</span>
-        <span class="sm:ml-auto inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full"
-          :class="origemLocal ? 'bg-amber-100 text-amber-800' : 'bg-palette-mid-green/15 text-[#3f5f5a]'">
-          <span class="w-1.5 h-1.5 rounded-full" :class="origemLocal ? 'bg-amber-500' : 'bg-palette-mid-green'"></span>
-          {{ origemLocal ? 'Visualização temporária (não salva na nuvem)' : 'Dados sincronizados' }}
-        </span>
-      </div>
+      <SeletorPlanilha />
 
+      <div :class="{ 'opacity-60 pointer-events-none transition-opacity duration-200': store.trocandoPlanilha }">
       <!-- Cards de indicadores -->
       <section class="grid grid-cols-1 min-[480px]:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <div v-for="card in cards" :key="card.rotulo" class="card p-5 min-w-0 hover:border-palette-mid-green/50 transition-colors">
@@ -304,6 +294,7 @@ const alturaBarras = (n) => `${Math.max(200, n * 42 + 40)}px`
           </li>
         </ul>
       </section>
+      </div>
     </template>
   </main>
 </template>
