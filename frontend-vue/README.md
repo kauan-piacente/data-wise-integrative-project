@@ -10,6 +10,7 @@ Interface web do **DataWise**, responsável pela experiência pública, autentic
 * **Tailwind CSS v4**
 * **Pinia** (gerenciamento de estado de autenticação e uploads)
 * **Vue Router** (`createWebHistory` com guarda de autenticação)
+* **Axios** (cliente HTTP centralizado com interceptors de autenticação)
 * **SheetJS (`xlsx`)** (leitura local de arquivos `.xlsx`, `.xls` e `.csv`)
 * **Chart.js** (gráficos responsivos via `BaseChart.vue`)
 
@@ -29,8 +30,14 @@ frontend-vue/
 │   │   ├── Footer.vue                 # Rodapé institucional
 │   │   ├── Header.vue                 # Cabeçalho das páginas públicas
 │   │   └── LoadingSkeleton.vue        # Skeletons de carregamento por tela
+│   ├── config/
+│   │   └── env.js                     # URLs da API e flags de ambiente
 │   ├── router/
 │   │   └── index.js                   # Definição de rotas públicas/protegidas e guardas
+│   ├── services/
+│   │   ├── api.js                     # Instâncias Axios, interceptor JWT e helpers de erro
+│   │   ├── authService.js             # Chamadas HTTP de autenticação, perfil e administração
+│   │   └── uploadService.js           # Chamadas HTTP de uploads e lotes (Java + fallback ETL)
 │   ├── store/
 │   │   ├── authStore.js               # Login, cadastro, perfil, recuperação de senha e JWT
 │   │   └── uploadStore.js             # Leitura de planilhas, validação, envio ao backend e histórico
