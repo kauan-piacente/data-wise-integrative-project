@@ -1,5 +1,7 @@
 import { defineStore } from "pinia"
 import { API_URL, ETL_API_URL, MODO_SEM_BACKEND } from "../config/env"
+import { authService } from "../services/authService"
+import { ehErroDeRede, extrairMensagemErro } from "../services/api"
 import { useUploadStore } from "./uploadStore"
 
 export { API_URL, ETL_API_URL, MODO_SEM_BACKEND }
@@ -47,49 +49,38 @@ export const useAuthStore = defineStore("auth", {
             this.erro = ""
 
             try {
-                const resposta = await fetch(`${API_URL}/auth/login`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ email, senha }),
-                })
-
-                if (!resposta.ok) {
-                    let detalhe = ""
-                    try {
-                        const errJson = await resposta.json()
-                        detalhe = errJson.mensagem || errJson.erro || ""
-                    } catch {
-                        // ignora erro de parse
-                    }
-                    if (detalhe) {
-                        this.erro = detalhe
-                    } else if (resposta.status === 401 || resposta.status === 404) {
-                        this.erro = "E-mail ou senha incorretos."
-                    } else if (resposta.status === 403) {
-                        this.erro = "Seu cadastro aguarda aprovação do administrador."
-                    } else {
-                        this.erro = "Erro ao realizar login. Tente novamente."
-                    }
-                    return false
-                }
-
                 // Formato retornado pelo Spring: { token: "...", tipo: "Bearer", usuario: { ... } }
-                const dados = await resposta.json()
+                const dados = await authService.login(email, senha)
                 this.token = dados.token
                 this.usuario = dados.usuario ?? { nome: email.split("@")[0], email }
                 localStorage.setItem("token", this.token)
                 localStorage.setItem("usuario", JSON.stringify(this.usuario))
                 return true
-            } catch {
-                // Se o backend Java estiver desligado e MODO_SEM_BACKEND estiver ativo em DEV, permite login local
-                if (MODO_SEM_BACKEND) {
-                    this.token = "token-local"
-                    this.usuario = { nome: email.split("@")[0], email, perfil: "USER" }
-                    localStorage.setItem("token", this.token)
-                    localStorage.setItem("usuario", JSON.stringify(this.usuario))
-                    return true
+            } catch (error) {
+                if (ehErroDeRede(error)) {
+                    // Se o backend Java estiver desligado e MODO_SEM_BACKEND estiver ativo em DEV, permite login local
+                    if (MODO_SEM_BACKEND) {
+                        this.token = "token-local"
+                        this.usuario = { nome: email.split("@")[0], email, perfil: "USER" }
+                        localStorage.setItem("token", this.token)
+                        localStorage.setItem("usuario", JSON.stringify(this.usuario))
+                        return true
+                    }
+                    this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
+                    return false
                 }
-                this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
+
+                const status = error.response.status
+                const detalhe = extrairMensagemErro(error)
+                if (detalhe) {
+                    this.erro = detalhe
+                } else if (status === 401 || status === 404) {
+                    this.erro = "E-mail ou senha incorretos."
+                } else if (status === 403) {
+                    this.erro = "Seu cadastro aguarda aprovação do administrador."
+                } else {
+                    this.erro = "Erro ao realizar login. Tente novamente."
+                }
                 return false
             } finally {
                 this.carregando = false
@@ -102,31 +93,20 @@ export const useAuthStore = defineStore("auth", {
             this.erro = ""
 
             try {
-                const resposta = await fetch(`${API_URL}/auth/cadastro`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ nome, email, senha }),
-                })
-
-                if (!resposta.ok) {
-                    let detalhe = ""
-                    try {
-                        const errJson = await resposta.json()
-                        detalhe = errJson.erro || errJson.mensagem || ""
-                    } catch {
-                        // ignora erro de parse
+                await authService.cadastrar(nome, email, senha)
+                return true
+            } catch (error) {
+                if (ehErroDeRede(error)) {
+                    if (MODO_SEM_BACKEND) {
+                        return true
                     }
-                    this.erro = detalhe || (resposta.status === 409
-                        ? "Este e-mail já está cadastrado."
-                        : "Erro ao criar conta. Verifique os dados informados.")
+                    this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
                     return false
                 }
-                return true
-            } catch {
-                if (MODO_SEM_BACKEND) {
-                    return true
-                }
-                this.erro = "Não foi possível conectar ao servidor. Tente novamente em instantes."
+
+                this.erro = extrairMensagemErro(error) || (error.response.status === 409
+                    ? "Este e-mail já está cadastrado."
+                    : "Erro ao criar conta. Verifique os dados informados.")
                 return false
             } finally {
                 this.carregando = false
@@ -137,14 +117,12 @@ export const useAuthStore = defineStore("auth", {
         async carregarPerfil() {
             if (!this.token || this.token === "token-local") return { ok: false, expirada: false }
             try {
-                const resposta = await fetch(`${API_URL}/auth/me`, { headers: { Authorization: `Bearer ${this.token}` } })
-                if (resposta.status === 401) return { ok: false, expirada: true }
-                if (!resposta.ok) return { ok: false, expirada: false }
-                const dados = await resposta.json()
+                const dados = await authService.buscarPerfil()
                 this.usuario = { ...this.usuario, ...dados }
                 localStorage.setItem("usuario", JSON.stringify(this.usuario))
                 return { ok: true, expirada: false }
-            } catch {
+            } catch (error) {
+                if (error?.response?.status === 401) return { ok: false, expirada: true }
                 return { ok: false, expirada: false }
             }
         },
@@ -164,36 +142,7 @@ export const useAuthStore = defineStore("auth", {
             }
 
             try {
-                const resposta = await fetch(`${API_URL}/auth/me`, {
-                    method: "PUT",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${this.token}`,
-                    },
-                    body: JSON.stringify({ nome: nomeLimpo, email: emailLimpo }),
-                })
-
-                if (!resposta.ok) {
-                    let detalhe = ""
-                    try {
-                        const errJson = await resposta.json()
-                        detalhe = errJson.erro || errJson.mensagem || ""
-                    } catch {
-                        // ignora erro de parse
-                    }
-                    if (resposta.status === 409) {
-                        return { ok: false, erro: detalhe || "Este e-mail já está em uso por outra conta." }
-                    }
-                    if (resposta.status === 401) {
-                        return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente para salvar as alterações." }
-                    }
-                    if (resposta.status === 400) {
-                        return { ok: false, erro: detalhe || "Dados inválidos. Verifique nome e e-mail." }
-                    }
-                    return { ok: false, erro: detalhe || "Erro ao atualizar perfil. Tente novamente." }
-                }
-
-                const dados = await resposta.json()
+                const dados = await authService.atualizarPerfil(nomeLimpo, emailLimpo)
                 if (dados.token) {
                     this.token = dados.token
                     localStorage.setItem("token", this.token)
@@ -203,13 +152,28 @@ export const useAuthStore = defineStore("auth", {
                     : { ...this.usuario, nome: nomeLimpo, email: emailLimpo }
                 localStorage.setItem("usuario", JSON.stringify(this.usuario))
                 return { ok: true, local: false }
-            } catch {
-                if (MODO_SEM_BACKEND) {
-                    this.usuario = { ...this.usuario, nome: nomeLimpo, email: emailLimpo }
-                    localStorage.setItem("usuario", JSON.stringify(this.usuario))
-                    return { ok: true, local: true }
+            } catch (error) {
+                if (ehErroDeRede(error)) {
+                    if (MODO_SEM_BACKEND) {
+                        this.usuario = { ...this.usuario, nome: nomeLimpo, email: emailLimpo }
+                        localStorage.setItem("usuario", JSON.stringify(this.usuario))
+                        return { ok: true, local: true }
+                    }
+                    return { ok: false, erro: "Não foi possível conectar ao servidor." }
                 }
-                return { ok: false, erro: "Não foi possível conectar ao servidor." }
+
+                const status = error.response.status
+                const detalhe = extrairMensagemErro(error)
+                if (status === 409) {
+                    return { ok: false, erro: detalhe || "Este e-mail já está em uso por outra conta." }
+                }
+                if (status === 401) {
+                    return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente para salvar as alterações." }
+                }
+                if (status === 400) {
+                    return { ok: false, erro: detalhe || "Dados inválidos. Verifique nome e e-mail." }
+                }
+                return { ok: false, erro: detalhe || "Erro ao atualizar perfil. Tente novamente." }
             }
         },
 
@@ -219,24 +183,16 @@ export const useAuthStore = defineStore("auth", {
             this.erro = ""
 
             try {
-                const resposta = await fetch(`${API_URL}/auth/esqueci-senha`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ email }),
-                })
-
-                const dados = await resposta.json().catch(() => ({}))
-                if (!resposta.ok) {
-                    this.erro = dados.erro || dados.mensagem || "Não foi possível solicitar a recuperação de senha."
-                    return { ok: false }
-                }
+                const dados = await authService.solicitarRecuperacao(email)
                 return {
                     ok: true,
                     mensagem: dados.mensagem,
                     codigoTeste: import.meta.env.DEV ? (dados.codigoTeste || null) : null,
                 }
-            } catch {
-                this.erro = "Não foi possível conectar ao servidor."
+            } catch (error) {
+                this.erro = ehErroDeRede(error)
+                    ? "Não foi possível conectar ao servidor."
+                    : extrairMensagemErro(error, "Não foi possível solicitar a recuperação de senha.")
                 return { ok: false }
             } finally {
                 this.carregando = false
@@ -249,20 +205,12 @@ export const useAuthStore = defineStore("auth", {
             this.erro = ""
 
             try {
-                const resposta = await fetch(`${API_URL}/auth/redefinir-senha`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ email, codigo, novaSenha }),
-                })
-
-                const dados = await resposta.json().catch(() => ({}))
-                if (!resposta.ok) {
-                    this.erro = dados.erro || dados.mensagem || "Código inválido ou expirado."
-                    return { ok: false }
-                }
+                const dados = await authService.redefinirSenha(email, codigo, novaSenha)
                 return { ok: true, mensagem: dados.mensagem }
-            } catch {
-                this.erro = "Não foi possível conectar ao servidor."
+            } catch (error) {
+                this.erro = ehErroDeRede(error)
+                    ? "Não foi possível conectar ao servidor."
+                    : extrairMensagemErro(error, "Código inválido ou expirado.")
                 return { ok: false }
             } finally {
                 this.carregando = false
@@ -271,48 +219,36 @@ export const useAuthStore = defineStore("auth", {
 
         // Lista usuários para aprovação administrativa (GET /api/admin/usuarios)
         async listarUsuarios(status = "") {
-            const query = status ? `?status=${encodeURIComponent(status)}` : ""
             try {
-                const resposta = await fetch(`${API_URL}/admin/usuarios${query}`, {
-                    headers: { Authorization: `Bearer ${this.token}` },
-                })
-                if (resposta.status === 401) {
+                const dados = await authService.listarUsuarios(status)
+                return { ok: true, usuarios: Array.isArray(dados) ? dados : [] }
+            } catch (error) {
+                if (ehErroDeRede(error)) {
+                    return { ok: false, erro: "Não foi possível conectar ao servidor." }
+                }
+                if (error.response.status === 401) {
                     return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente." }
                 }
-                if (resposta.status === 403) {
+                if (error.response.status === 403) {
                     return { ok: false, erro: "Acesso restrito a administradores." }
                 }
-                if (!resposta.ok) {
-                    return { ok: false, erro: "Não foi possível carregar a lista de usuários." }
-                }
-                const dados = await resposta.json()
-                return { ok: true, usuarios: Array.isArray(dados) ? dados : [] }
-            } catch {
-                return { ok: false, erro: "Não foi possível conectar ao servidor." }
+                return { ok: false, erro: "Não foi possível carregar a lista de usuários." }
             }
         },
 
         // Altera status de um usuário (APROVADO / BLOQUEADO) via PATCH /api/admin/usuarios/{id}/status
         async alterarStatusUsuario(id, status) {
             try {
-                const resposta = await fetch(`${API_URL}/admin/usuarios/${id}/status`, {
-                    method: "PATCH",
-                    headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${this.token}`,
-                    },
-                    body: JSON.stringify({ status }),
-                })
-                const dados = await resposta.json().catch(() => ({}))
-                if (resposta.status === 401) {
+                const dados = await authService.alterarStatusUsuario(id, status)
+                return { ok: true, usuario: dados }
+            } catch (error) {
+                if (ehErroDeRede(error)) {
+                    return { ok: false, erro: "Não foi possível conectar ao servidor." }
+                }
+                if (error.response.status === 401) {
                     return { ok: false, expirada: true, erro: "Sua sessão expirou. Faça login novamente." }
                 }
-                if (!resposta.ok) {
-                    return { ok: false, erro: dados.mensagem || dados.erro || "Não foi possível alterar o status do usuário." }
-                }
-                return { ok: true, usuario: dados }
-            } catch {
-                return { ok: false, erro: "Não foi possível conectar ao servidor." }
+                return { ok: false, erro: extrairMensagemErro(error, "Não foi possível alterar o status do usuário.") }
             }
         },
 

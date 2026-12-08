@@ -1,6 +1,8 @@
 import { defineStore } from "pinia"
 import * as XLSX from "xlsx"
-import { API_URL, ETL_API_URL, MODO_SEM_BACKEND } from "../config/env"
+import { ETL_API_URL, MODO_SEM_BACKEND } from "../config/env"
+import { uploadService } from "../services/uploadService"
+import { ehErroDeRede, extrairMensagemErro } from "../services/api"
 
 // Colunas esperadas na planilha de clientes (alinhadas com o backend Java e o ETL em Python)
 const CAMPOS = [
@@ -295,11 +297,6 @@ function lerHistoricoLocal() {
     try { return JSON.parse(localStorage.getItem(CHAVE_HISTORICO) || "[]") } catch { return [] }
 }
 
-function cabecalhosAuth() {
-    const token = localStorage.getItem("token")
-    return token && token !== "token-local" ? { Authorization: `Bearer ${token}` } : {}
-}
-
 export const useUploadStore = defineStore("upload", {
     state: () => ({
         arquivo: null,
@@ -449,25 +446,21 @@ export const useUploadStore = defineStore("upload", {
             this.sessaoExpirada = false
             try {
                 try {
-                    const resp = await fetch(`${API_URL}/uploads/lotes`, { headers: cabecalhosAuth() })
-                    if (resp.status === 401) {
+                    this.lotes = await uploadService.listarLotes()
+                    return true
+                } catch (error) {
+                    if (error?.response?.status === 401) {
                         this.sessaoExpirada = true
                         this.lotesErro = "Sua sessão expirou. Faça login novamente para visualizar suas planilhas."
                         return false
                     }
-                    if (resp.ok) {
-                        this.lotes = await resp.json()
-                        return true
-                    }
-                } catch { /* tenta fallback apenas em DEV */ }
+                    /* tenta fallback apenas em DEV */
+                }
 
                 if (ETL_API_URL) {
                     try {
-                        const respPy = await fetch(`${ETL_API_URL}/lotes`)
-                        if (respPy.ok) {
-                            this.lotes = await respPy.json()
-                            return true
-                        }
+                        this.lotes = await uploadService.listarLotesEtl()
+                        return true
                     } catch { /* serviço local indisponível */ }
                 }
                 this.lotesErro = "Não foi possível carregar suas planilhas salvas. Verifique sua conexão e tente novamente."
@@ -482,22 +475,20 @@ export const useUploadStore = defineStore("upload", {
             let removido = false
             this.sessaoExpirada = false
             try {
-                const resp = await fetch(`${API_URL}/uploads/${id}`, { method: "DELETE", headers: cabecalhosAuth() })
-                if (resp.status === 401) {
+                await uploadService.removerLote(id)
+                removido = true
+            } catch (error) {
+                if (error?.response?.status === 401) {
                     this.sessaoExpirada = true
                     return false
                 }
-                if (resp.ok || resp.status === 204) {
-                    removido = true
-                }
-            } catch { /* tenta fallback apenas em DEV */ }
+                /* tenta fallback apenas em DEV */
+            }
 
             if (!removido && ETL_API_URL) {
                 try {
-                    const respPy = await fetch(`${ETL_API_URL}/lotes/${id}`, { method: "DELETE" })
-                    if (respPy.ok || respPy.status === 204) {
-                        removido = true
-                    }
+                    await uploadService.removerLoteEtl(id)
+                    removido = true
                 } catch { /* serviço local indisponível */ }
             }
             if (!removido) return false
@@ -523,30 +514,26 @@ export const useUploadStore = defineStore("upload", {
             this.sessaoExpirada = false
             try {
                 try {
-                    const resp = await fetch(`${API_URL}/uploads/${id}`, { headers: cabecalhosAuth() })
-                    if (resp.status === 401) {
+                    const dados = await uploadService.buscarLote(id)
+                    if (!dados?.estatisticas) return false
+                    this.limpar()
+                    this.aplicarLoteRemoto(dados)
+                    return true
+                } catch (error) {
+                    if (error?.response?.status === 401) {
                         this.sessaoExpirada = true
                         return false
                     }
-                    if (resp.ok) {
-                        const dados = await resp.json()
+                    /* tenta fallback apenas em DEV */
+                }
+
+                if (ETL_API_URL) {
+                    try {
+                        const dados = await uploadService.buscarLoteEtl(id)
                         if (!dados?.estatisticas) return false
                         this.limpar()
                         this.aplicarLoteRemoto(dados)
                         return true
-                    }
-                } catch { /* tenta fallback apenas em DEV */ }
-
-                if (ETL_API_URL) {
-                    try {
-                        const respPy = await fetch(`${ETL_API_URL}/lotes/${id}`)
-                        if (respPy.ok) {
-                            const dados = await respPy.json()
-                            if (!dados?.estatisticas) return false
-                            this.limpar()
-                            this.aplicarLoteRemoto(dados)
-                            return true
-                        }
                     } catch { /* serviço local indisponível */ }
                 }
                 return false
@@ -677,39 +664,27 @@ export const useUploadStore = defineStore("upload", {
                 })),
             }
 
-            const token = localStorage.getItem("token")
-            const headers = { "Content-Type": "application/json" }
-            if (token && token !== "token-local") {
-                headers["Authorization"] = `Bearer ${token}`
-            }
-
             // Envia prioritariamente pelo backend Java autenticado
             try {
-                const resp = await fetch(`${API_URL}/uploads/validadas`, {
-                    method: "POST",
-                    headers,
-                    body: JSON.stringify(payloadJava),
-                })
-                if (resp.status === 401) {
+                const dados = await uploadService.enviarPlanilhaValidada(payloadJava)
+                this.loteId = dados.loteId || null
+                if (dados.estatisticas) {
+                    this.estatisticas = dados.estatisticas
+                } else {
+                    await this.carregarUltimoLote()
+                }
+                this.mensagemSucesso = `Planilha importada com sucesso! ${dados.linhasValidas} clientes analisados e salvos.`
+                return "java"
+            } catch (error) {
+                if (error?.response?.status === 401) {
                     this.sessaoExpirada = true
                     this.mensagemErro = "Sua sessão expirou. Faça login novamente para enviar a planilha."
                     return "erro_auth"
                 }
-                if (resp.ok) {
-                    const dados = await resp.json()
-                    this.loteId = dados.loteId || null
-                    if (dados.estatisticas) {
-                        this.estatisticas = dados.estatisticas
-                    } else {
-                        await this.carregarUltimoLote()
-                    }
-                    this.mensagemSucesso = `Planilha importada com sucesso! ${dados.linhasValidas} clientes analisados e salvos.`
-                    return "java"
+                if (!ehErroDeRede(error)) {
+                    this.mensagemErro = extrairMensagemErro(error, "Não foi possível salvar a planilha no servidor.")
+                    return "erro_servidor"
                 }
-                const errJson = await resp.json().catch(() => ({}))
-                this.mensagemErro = errJson.mensagem || errJson.erro || "Não foi possível salvar a planilha no servidor."
-                return "erro_servidor"
-            } catch {
                 // Caso o backend Java não esteja rodando, utiliza a API Python apenas em DEV
             }
 
@@ -735,18 +710,11 @@ export const useUploadStore = defineStore("upload", {
                             uf: l.uf || null,
                         })),
                     }
-                    const respPy = await fetch(`${ETL_API_URL}/etl`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify(payloadPython),
-                    })
-                    if (respPy.ok) {
-                        const dadosPy = await respPy.json()
-                        this.loteId = dadosPy.loteId || null
-                        this.estatisticas = dadosPy.estatisticas || null
-                        this.mensagemSucesso = `Planilha importada com sucesso! ${validas.length} clientes analisados e salvos.`
-                        return "python"
-                    }
+                    const dadosPy = await uploadService.enviarPlanilhaEtl(payloadPython)
+                    this.loteId = dadosPy.loteId || null
+                    this.estatisticas = dadosPy.estatisticas || null
+                    this.mensagemSucesso = `Planilha importada com sucesso! ${validas.length} clientes analisados e salvos.`
+                    return "python"
                 } catch {
                     // Se nenhum serviço remoto estiver ativo, segue abaixo
                 }
@@ -759,39 +727,28 @@ export const useUploadStore = defineStore("upload", {
         },
 
         async carregarUltimoLote() {
-            const token = localStorage.getItem("token")
-            const headers = {}
-            if (token && token !== "token-local") {
-                headers["Authorization"] = `Bearer ${token}`
-            }
             this.sessaoExpirada = false
 
             // Busca o último lote processado através do backend Java
             try {
-                const resp = await fetch(`${API_URL}/uploads/ultimo`, { headers })
-                if (resp.status === 401) {
+                const dados = await uploadService.buscarUltimoLote()
+                this.limpar()
+                this.aplicarLoteRemoto(dados)
+                return true
+            } catch (error) {
+                if (error?.response?.status === 401) {
                     this.sessaoExpirada = true
                     return false
                 }
-                if (resp.ok) {
-                    const dados = await resp.json()
-                    this.limpar()
-                    this.aplicarLoteRemoto(dados)
-                    return true
-                }
-            } catch {
                 // Caso o Java não responda, tenta consultar direto no serviço Python quando configurado em DEV
             }
 
             if (ETL_API_URL) {
                 try {
-                    const respPy = await fetch(`${ETL_API_URL}/lotes/ultimo`)
-                    if (respPy.ok) {
-                        const dadosPy = await respPy.json()
-                        this.limpar()
-                        this.aplicarLoteRemoto(dadosPy)
-                        return true
-                    }
+                    const dadosPy = await uploadService.buscarUltimoLoteEtl()
+                    this.limpar()
+                    this.aplicarLoteRemoto(dadosPy)
+                    return true
                 } catch {
                     // Nenhum servidor ativo no momento
                 }
